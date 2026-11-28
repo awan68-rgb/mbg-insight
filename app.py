@@ -655,6 +655,13 @@ def apply_styles() -> None:
             font-weight: 600;
             box-shadow: none;
         }
+        [data-testid="stSidebar"] [data-testid="stButton"] > button > div {
+            width: 100%;
+            justify-content: flex-start !important;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] > button > div > span {
+            justify-content: flex-start !important;
+        }
         [data-testid="stSidebar"] [data-testid="stButton"] > button[kind="primary"] {
             border-color: transparent;
             border-left-color: var(--accent);
