@@ -1,3 +1,4 @@
+import base64
 from collections import Counter
 from datetime import datetime
 from html import escape, unescape
@@ -14,25 +15,37 @@ import streamlit as st
 BASE_DIR = Path(__file__).resolve().parent
 DATA_PATH = BASE_DIR / "Label_sentimen_transformer.csv"
 MODEL_PATH = BASE_DIR / "model_terbaik"
+BRAND_ICON_PATH = BASE_DIR / "assets" / "favicon-32.png"
 
 SENTIMENTS = ("negatif", "netral", "positif")
 DISPLAY_LABELS = {
-    "negatif": "Negatif",
-    "netral": "Netral",
-    "positif": "Positif",
+    "negatif": "Negative",
+    "netral": "Neutral",
+    "positif": "Positive",
+}
+SENTIMENT_SYMBOLS = {
+    "negatif": "☹",
+    "netral": "−",
+    "positif": "☺",
+}
+DISPLAY_LABELS_WITH_ICONS = {
+    DISPLAY_LABELS[sentiment]: f"{SENTIMENT_SYMBOLS[sentiment]} {DISPLAY_LABELS[sentiment]}"
+    for sentiment in SENTIMENTS
 }
 COLORS = {
-    "negatif": "#D95353",
-    "netral": "#D5A23C",
-    "positif": "#26966B",
+    "negatif": "#D64545",
+    "netral": "#C9922B",
+    "positif": "#1F9D6B",
 }
+ACCENT_COLOR = "#2F80ED"
 EXPECTED_ID2LABEL = {0: "negatif", 1: "netral", 2: "positif"}
 # Match the existing local inference settings in test_model.py.
 MAX_LENGTH = 128
+MAX_SESSION_HISTORY = 500
 
 st.set_page_config(
-    page_title="MBG Insight",
-    page_icon="M",
+    page_title="MBG Insight - Sentiment Analysis",
+    page_icon=str(BRAND_ICON_PATH),
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -45,15 +58,29 @@ def apply_styles() -> None:
         @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
 
         :root {
-            --deep-navy: #10243D;
-            --primary-navy: #183654;
-            --secondary-blue: #274B70;
-            --accent-blue: #3B82C4;
-            --background: #F5F7FA;
-            --light-blue: #EAF0F6;
-            --border: #DFE5EC;
-            --main-text: #202B38;
-            --secondary-text: #718096;
+            --sidebar: #0F2A47;
+            --bg: #F5F7FA;
+            --card: #FFFFFF;
+            --border: #E3E8EF;
+            --accent: #2F80ED;
+            --text-primary: #1A2433;
+            --text-secondary: #5B6B80;
+            --positive: #1F9D6B;
+            --negative: #D64545;
+            --neutral: #C9922B;
+            --sidebar-text-secondary: #B8C4D6;
+            --positive-soft: #EAF6F0;
+            --negative-soft: #FCEDEE;
+            --neutral-soft: #FBF3E7;
+            --accent-soft: #EAF2FE;
+            --deep-navy: var(--sidebar);
+            --primary-navy: var(--sidebar);
+            --secondary-blue: var(--accent);
+            --accent-blue: var(--accent);
+            --background: var(--bg);
+            --light-blue: var(--accent-soft);
+            --main-text: var(--text-primary);
+            --secondary-text: var(--text-secondary);
         }
 
         html, body, [class*="css"] {
@@ -69,16 +96,38 @@ def apply_styles() -> None:
         }
 
         [data-testid="stSidebar"] {
-            width: 216px !important;
-            min-width: 216px !important;
+            width: 220px !important;
+            min-width: 220px !important;
             background: var(--deep-navy);
             border-right: 1px solid rgba(255,255,255,.08);
         }
         [data-testid="stSidebar"] > div:first-child {
-            width: 216px;
+            width: 220px;
         }
         [data-testid="stSidebar"] > div:first-child {
-            padding: 1.8rem .75rem 1rem;
+            padding: 1.1rem .75rem 1rem;
+        }
+        [data-testid="stSidebarContent"] {
+            display: flex;
+            flex-direction: column;
+        }
+        [data-testid="stSidebarUserContent"] {
+            display: flex;
+            flex: 1 1 auto;
+            min-height: 0;
+            padding-bottom: 0 !important;
+        }
+        [data-testid="stSidebarUserContent"] > div:first-child {
+            display: flex;
+            flex: 1 1 auto;
+            flex-direction: column;
+        }
+        [data-testid="stSidebarUserContent"] [data-testid="stVerticalBlock"] {
+            flex: 1 1 auto;
+        }
+        [data-testid="stSidebarUserContent"] [data-testid="stVerticalBlock"]
+        > [data-testid="stElementContainer"]:last-child {
+            margin-top: auto;
         }
         [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
         [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] h1,
@@ -90,7 +139,7 @@ def apply_styles() -> None:
             display: flex;
             align-items: center;
             gap: 12px;
-            margin: 0 0 2.35rem;
+            margin: 0 0 1.35rem;
         }
         .brand-mark {
             display: grid;
@@ -111,56 +160,36 @@ def apply_styles() -> None:
         }
         .brand-caption {
             margin-top: 2px;
-            color: #A9B9C9;
-            font-size: 10px;
+            color: var(--sidebar-text-secondary);
+            font-size: 12px;
         }
         .nav-caption {
-            margin: 0 0 1rem .75rem;
-            color: #91A4B8;
-            font-size: 10px;
+            margin: 0 0 .5rem .75rem;
+            color: var(--sidebar-text-secondary);
+            font-size: 12px;
             font-weight: 500;
-            letter-spacing: .06em;
+            letter-spacing: .04em;
             text-transform: uppercase;
         }
-        [data-testid="stSidebar"] [data-testid="stRadio"] > div {
-            gap: 4px;
+        div[data-testid="stSegmentedControl"] {
+            width: fit-content;
+            max-width: 100%;
+            padding: 4px;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            background: #FFFFFF;
         }
-        [data-testid="stSidebar"] [data-testid="stRadio"] label {
-            min-height: 44px;
-            padding: .7rem .75rem;
-            border-left: 3px solid transparent;
+        div[data-testid="stSegmentedControl"] button {
+            min-height: 36px;
             border-radius: 7px;
-            color: #C4D0DC;
-            transition: background .15s ease;
-        }
-        [data-testid="stSidebar"] [data-testid="stRadio"] label:has(input:checked) {
-            border-left-color: var(--accent-blue);
-            color: #FFFFFF;
-            background: #183654;
-        }
-        [data-testid="stSidebar"] [data-testid="stRadio"] label:hover {
-            background: #183654;
-            color: #FFFFFF;
-        }
-        [data-testid="stSidebar"] [data-testid="stRadio"] label p {
-            color: inherit;
-            font-size: 13px;
             font-weight: 600;
         }
-        [data-testid="stSidebar"] [data-testid="stRadio"] label > div:first-child {
-            width: 0;
-            margin: 0;
-            overflow: hidden;
-            opacity: 0;
-        }
         .sidebar-footer {
-            position: fixed;
-            bottom: 1.1rem;
-            width: 188px;
             padding-top: 1.2rem;
+            padding-bottom: .75rem;
             border-top: 1px solid rgba(255,255,255,.13);
-            color: #A9B9C9;
-            font-size: 10px;
+            color: var(--sidebar-text-secondary);
+            font-size: 12px;
             line-height: 1.6;
         }
 
@@ -197,28 +226,29 @@ def apply_styles() -> None:
             border-radius: 999px;
             color: var(--primary-navy);
             background: var(--light-blue);
-            font-size: 10px;
+            font-size: 12px;
             font-weight: 600;
         }
         .page-kicker {
             margin: 0 0 9px;
             color: var(--primary-navy);
-            font-size: 10px;
+            font-size: 12px;
             font-weight: 600;
-            letter-spacing: .07em;
+            letter-spacing: .04em;
             text-transform: uppercase;
         }
         .page-title {
             margin: 0;
             color: var(--deep-navy);
-            font-size: clamp(26px, 2.5vw, 32px);
+            font-size: clamp(22px, 1.9vw, 26px) !important;
             font-weight: 800;
             letter-spacing: -.035em;
+            line-height: 1.25;
         }
         .page-subtitle {
             margin: 6px 0 15px;
             color: var(--secondary-text);
-            font-size: 14px;
+            font-size: 13px;
         }
         .dashboard-heading-row {
             display: flex;
@@ -245,22 +275,40 @@ def apply_styles() -> None:
             font-size: 12px;
         }
         .metric-card {
-            height: 108px;
-            padding: 12px 19px;
+            min-height: 112px;
+            padding: 13px 16px;
             border: 1px solid var(--border);
-            border-radius: 13px;
-            background: #FFFFFF;
-            box-shadow: 0 3px 8px rgba(16,36,61,.025);
+            border-top: 3px solid var(--metric-accent);
+            border-radius: 12px;
+            background: var(--card);
+            box-shadow: 0 3px 10px rgba(15,42,71,.05);
+        }
+        .metric-heading {
+            display: flex;
+            align-items: center;
+            gap: 8px;
         }
         .metric-label {
-            color: #5D7189;
-            font-size: 14px;
+            color: var(--text-secondary);
+            font-size: 13px;
             font-weight: 600;
+        }
+        .metric-icon {
+            display: inline-grid;
+            width: 26px;
+            height: 26px;
+            flex: 0 0 26px;
+            place-items: center;
+            border-radius: 8px;
+            color: var(--metric-accent);
+            background: color-mix(in srgb, var(--metric-accent) 11%, white);
+            font-size: 15px;
+            font-weight: 700;
         }
         .metric-value {
             margin-top: 2px;
-            color: var(--deep-navy);
-            font-size: 34px;
+            color: var(--text-primary);
+            font-size: 30px;
             font-weight: 800;
             letter-spacing: -.035em;
             line-height: 1.05;
@@ -268,7 +316,7 @@ def apply_styles() -> None:
         .metric-note {
             margin-top: 2px;
             color: var(--secondary-text);
-            font-size: 11px;
+            font-size: 13px;
         }
         .metric-dot {
             display: none;
@@ -277,15 +325,15 @@ def apply_styles() -> None:
             min-height: 190px;
             padding: 15px 20px 10px;
             border: 1px solid var(--border);
-            border-radius: 13px;
-            background: #FFFFFF;
-            box-shadow: 0 3px 8px rgba(16,36,61,.025);
+            border-radius: 12px;
+            background: var(--card);
+            box-shadow: 0 3px 10px rgba(15,42,71,.05);
         }
         div[data-testid="stVerticalBlockBorderWrapper"] {
             border-color: var(--border);
-            border-radius: 13px;
-            background: #FFFFFF;
-            box-shadow: 0 3px 8px rgba(16,36,61,.025);
+            border-radius: 12px;
+            background: var(--card);
+            box-shadow: 0 3px 10px rgba(15,42,71,.05);
         }
         div[data-testid="stVerticalBlockBorderWrapper"] > div {
             padding: 14px 20px 10px;
@@ -297,15 +345,25 @@ def apply_styles() -> None:
             margin-bottom: 6px;
         }
         .sentiment-pill {
-            display: inline-block;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
             padding: 6px 11px;
             border-radius: 999px;
-            font-size: 11px;
+            font-size: 12px;
             font-weight: 700;
         }
-        .positive-pill { color: #167451; background: #E6F4EE; }
-        .negative-pill { color: #B64242; background: #FCEAEA; }
-        .neutral-pill { color: #956D13; background: #FBF3DF; }
+        .positive-pill { color: #146747; background: var(--positive-soft); }
+        .negative-pill { color: #A83232; background: var(--negative-soft); }
+        .neutral-pill { color: #76570F; background: var(--neutral-soft); }
+        .sentiment-icon {
+            display: inline-block;
+            min-width: 1em;
+            font-size: 1.05em;
+            font-weight: 700;
+            line-height: 1;
+            text-align: center;
+        }
         .result-card {
             margin: 12px 0 16px;
             padding: 16px;
@@ -315,7 +373,7 @@ def apply_styles() -> None:
         }
         .result-caption {
             color: var(--secondary-text);
-            font-size: 10px;
+            font-size: 12px;
             font-weight: 700;
             letter-spacing: .07em;
             text-transform: uppercase;
@@ -328,7 +386,7 @@ def apply_styles() -> None:
         }
         .empty-result {
             display: flex;
-            min-height: 430px;
+            min-height: 260px;
             flex-direction: column;
             align-items: center;
             justify-content: center;
@@ -337,9 +395,9 @@ def apply_styles() -> None:
         }
         .empty-result-mark {
             display: grid;
-            width: 80px;
-            height: 80px;
-            margin-bottom: 24px;
+            width: 68px;
+            height: 68px;
+            margin-bottom: 18px;
             place-items: center;
             border-radius: 50%;
             color: var(--accent-blue);
@@ -363,11 +421,11 @@ def apply_styles() -> None:
             display: flex;
             width: min(430px, 90%);
             justify-content: space-between;
-            margin-top: 35px;
-            padding-top: 22px;
+            margin-top: 26px;
+            padding-top: 18px;
             border-top: 1px solid var(--border);
             color: var(--secondary-text);
-            font-size: 11px;
+            font-size: 12px;
         }
         .panel-step {
             text-align: center;
@@ -387,7 +445,7 @@ def apply_styles() -> None:
         .analysis-label {
             margin: 0 0 16px;
             color: var(--primary-navy);
-            font-size: 10px;
+            font-size: 12px;
             font-weight: 600;
             letter-spacing: .04em;
             text-transform: uppercase;
@@ -408,12 +466,12 @@ def apply_styles() -> None:
             justify-content: space-between;
             margin: 7px 0 1px;
             color: var(--secondary-text);
-            font-size: 11px;
+            font-size: 12px;
         }
         .input-help {
             margin: 3px 0 10px;
             color: var(--secondary-text);
-            font-size: 10px;
+            font-size: 12px;
         }
         .analysis-divider {
             height: 1px;
@@ -441,15 +499,21 @@ def apply_styles() -> None:
         }
         .recent-header {
             min-height: 27px;
-            color: #64778C;
+            color: var(--text-secondary);
             background: #F4F7FA;
-            font-size: 9px;
+            font-size: 12px;
             font-weight: 600;
         }
         .recent-row .sentiment-pill {
             min-width: 90px;
             padding: 5px 12px;
             text-align: center;
+        }
+        .session-filter-caption {
+            margin-top: 4px;
+            color: var(--secondary-text);
+            font-size: 12px;
+            line-height: 1.5;
         }
         .result-card {
             display: flex;
@@ -458,11 +522,11 @@ def apply_styles() -> None:
             margin: 15px 0 22px;
             padding: 16px 20px;
             border: 0;
-            border-radius: 10px;
+            border-radius: 12px;
         }
-        .positive-result { color: #167451; background: #EAF5EE; }
-        .negative-result { color: #B64242; background: #FCEDEE; }
-        .neutral-result { color: #956313; background: #FBF3E7; }
+        .positive-result { color: #146747; background: var(--positive-soft); }
+        .negative-result { color: #A83232; background: var(--negative-soft); }
+        .neutral-result { color: #76570F; background: var(--neutral-soft); }
         .result-card .result-caption {
             color: inherit;
             font-size: 12px;
@@ -483,7 +547,7 @@ def apply_styles() -> None:
         }
         .confidence-caption {
             margin-top: 6px;
-            font-size: 10px;
+            font-size: 13px;
             text-align: right;
         }
         .probability-heading {
@@ -532,11 +596,11 @@ def apply_styles() -> None:
             border-radius: 999px;
             background: var(--light-blue);
             color: var(--primary-navy);
-            font-size: 11px;
+            font-size: 12px;
         }
         .status-awaiting {
-            color: #61758A;
-            background: #F4F6F8;
+            color: var(--text-secondary);
+            background: #EFF2F6;
         }
         .notice-strip {
             margin-top: 12px;
@@ -544,43 +608,76 @@ def apply_styles() -> None:
             border-radius: 7px;
             color: var(--primary-navy);
             background: var(--light-blue);
-            font-size: 11px;
+            font-size: 12px;
         }
         .app-footer {
             display: flex;
             justify-content: space-between;
             margin-top: 12px;
             color: var(--secondary-text);
-            font-size: 10px;
+            font-size: 12px;
         }
         .stButton > button {
             min-height: 40px;
             border: 1px solid var(--border);
-            border-radius: 7px;
+            border-radius: 8px;
             color: var(--primary-navy);
-            background: #FFFFFF;
-            font-size: 12px;
+            background: var(--card);
+            font-size: 13px;
             font-weight: 700;
+            transition: background-color 150ms ease, border-color 150ms ease,
+                        color 150ms ease;
         }
         .stButton > button:hover {
             border-color: var(--accent-blue);
             color: var(--primary-navy);
         }
         .stButton > button[kind="primary"] {
-            border-color: var(--primary-navy);
+            border-color: var(--accent);
             color: #FFFFFF;
-            background: var(--primary-navy);
+            background: var(--accent);
         }
         .stButton > button[kind="primary"]:hover {
-            border-color: var(--secondary-blue);
-            background: var(--secondary-blue);
+            border-color: #2169C8;
+            background: #2169C8;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] > button {
+            min-height: 44px;
+            justify-content: flex-start;
+            padding: .65rem .75rem;
+            border: 1px solid transparent;
+            border-left: 3px solid transparent;
+            border-radius: 8px;
+            color: var(--sidebar-text-secondary);
+            background: transparent;
+            text-align: left;
+            font-size: 13px;
+            font-weight: 600;
+            box-shadow: none;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] > button[kind="primary"] {
+            border-color: transparent;
+            border-left-color: var(--accent);
+            color: #FFFFFF;
+            background: #173A5D;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] > button[kind="secondary"]:hover {
+            border-color: transparent;
+            color: #FFFFFF;
+            background: #173A5D;
+        }
+        [data-testid="stSidebar"] [data-testid="stButton"] > button[kind="primary"]:hover {
+            border-color: transparent;
+            border-left-color: var(--accent);
+            color: #FFFFFF;
+            background: #1B4268;
         }
         div[data-testid="stTextArea"] textarea {
             min-height: 136px;
             border-color: var(--border);
             border-radius: 9px;
             color: var(--main-text);
-            background: #FCFDFE;
+            background: var(--card);
             font-size: 14px;
             line-height: 1.6;
         }
@@ -600,13 +697,54 @@ def apply_styles() -> None:
             min-height: 40px;
             border-color: var(--border);
             border-radius: 8px;
-            background: #FFFFFF;
+            background: var(--card);
             color: var(--primary-navy);
         }
         @media (max-width: 900px) {
             .block-container { padding: 0 18px 18px !important; }
             .topline { margin-right: -18px; margin-left: -18px; padding: 0 18px; }
-            .heading-actions { display: none; }
+            main [data-testid="stHorizontalBlock"]:has(h1.page-title) {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr);
+                gap: 12px;
+            }
+            main [data-testid="stHorizontalBlock"]:has(h1.page-title)
+            > [data-testid="stColumn"] {
+                width: auto !important;
+                min-width: 0 !important;
+                flex: none !important;
+            }
+            [data-testid="stHorizontalBlock"]:has(.metric-card) {
+                display: grid;
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 12px;
+            }
+            [data-testid="stHorizontalBlock"]:has(.metric-card) > div {
+                width: auto !important;
+                min-width: 0 !important;
+                flex: none !important;
+            }
+            main [data-testid="stHorizontalBlock"]:has(.js-plotly-plot) {
+                display: grid;
+                grid-template-columns: minmax(0, 1fr);
+                gap: 16px;
+            }
+            main [data-testid="stHorizontalBlock"]:has(.js-plotly-plot) > [data-testid="stColumn"] {
+                width: auto !important;
+                min-width: 0 !important;
+                flex: none !important;
+            }
+        }
+        @media (max-width: 600px) {
+            .block-container { padding: 0 12px 16px !important; }
+            .topline { min-height: 54px; margin-right: -12px; margin-left: -12px; padding: 0 12px; }
+            .topline-chip { display: none; }
+            [data-testid="stHorizontalBlock"]:has(.metric-card) {
+                grid-template-columns: minmax(0, 1fr);
+            }
+            .recent-row { grid-template-columns: minmax(0, 1fr) 92px; }
+            .recent-row > span:last-child { grid-column: 1 / -1; }
+            .app-footer { flex-direction: column; gap: 4px; }
         }
         </style>
         """,
@@ -636,9 +774,9 @@ def load_labeled_reviews(csv_path: str) -> pd.DataFrame:
     missing_columns = required_columns.difference(reviews.columns)
     if missing_columns:
         raise ValueError(
-            "Kolom wajib tidak ditemukan pada dataset: "
+            "Required dataset columns are missing: "
             f"{', '.join(sorted(missing_columns))}. "
-            f"Kolom tersedia: {', '.join(reviews.columns)}"
+            f"Available columns: {', '.join(reviews.columns)}"
         )
 
     reviews["full_text"] = reviews["full_text"].fillna("").astype(str).str.strip()
@@ -660,13 +798,13 @@ def load_labeled_reviews(csv_path: str) -> pd.DataFrame:
     return reviews.reset_index(drop=True)
 
 
-@st.cache_resource(show_spinner="Memuat model IndoBERT lokal...")
+@st.cache_resource(show_spinner="Loading the local IndoBERT model...")
 def load_model():
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
     if not MODEL_PATH.is_dir():
-        raise FileNotFoundError(f"Folder model tidak ditemukan: {MODEL_PATH}")
+        raise FileNotFoundError(f"Model folder was not found: {MODEL_PATH}")
 
     tokenizer = AutoTokenizer.from_pretrained(
         str(MODEL_PATH),
@@ -683,12 +821,12 @@ def load_model():
             for index, label in model.config.id2label.items()
         }
     except (AttributeError, TypeError, ValueError) as exc:
-        raise ValueError("Konfigurasi id2label pada model tidak valid.") from exc
+        raise ValueError("The model's id2label configuration is invalid.") from exc
 
     if id2label != EXPECTED_ID2LABEL:
         raise ValueError(
-            "Pemetaan label model tidak sesuai. Diharapkan "
-            f"{EXPECTED_ID2LABEL}, ditemukan {id2label}."
+            "The model label mapping does not match the expected mapping. "
+            f"Expected {EXPECTED_ID2LABEL}; found {id2label}."
         )
 
     model.to(torch.device("cpu"))
@@ -714,8 +852,8 @@ def predict_sentiment(text: str) -> dict:
 
     if probabilities.numel() != len(SENTIMENTS):
         raise ValueError(
-            "Model mengembalikan jumlah probabilitas yang tidak sesuai "
-            f"dengan tiga kelas sentimen: {probabilities.numel()}."
+            "The model returned an unexpected number of sentiment probabilities: "
+            f"{probabilities.numel()}."
         )
 
     scores = {
@@ -733,19 +871,43 @@ def format_count(value: int) -> str:
     return f"{value:,}".replace(",", ".")
 
 
+def sentiment_label_html(sentiment: str) -> str:
+    symbol = escape(SENTIMENT_SYMBOLS[sentiment])
+    label = escape(DISPLAY_LABELS[sentiment])
+    return (
+        '<span class="sentiment-label">'
+        f'<span class="sentiment-icon" aria-hidden="true">{symbol}</span>'
+        f"<span>{label}</span></span>"
+    )
+
+
+def sentiment_label_text(sentiment: str) -> str:
+    return f"{SENTIMENT_SYMBOLS[sentiment]} {DISPLAY_LABELS[sentiment]}"
+
+
 def render_metric_card(
     title: str,
     value: int,
     note: str,
     accent: str,
 ) -> None:
+    icon = {
+        "Positive": SENTIMENT_SYMBOLS["positif"],
+        "Positive Posts": SENTIMENT_SYMBOLS["positif"],
+        "Negative": SENTIMENT_SYMBOLS["negatif"],
+        "Negative Posts": SENTIMENT_SYMBOLS["negatif"],
+        "Neutral": SENTIMENT_SYMBOLS["netral"],
+        "Neutral Posts": SENTIMENT_SYMBOLS["netral"],
+    }.get(title, "▤")
     st.markdown(
         f"""
-        <div class="metric-card">
-          <div class="metric-label">{escape(title)}</div>
+        <div class="metric-card" style="--metric-accent:{escape(accent)}">
+          <div class="metric-heading">
+            <span class="metric-icon" aria-hidden="true">{icon}</span>
+            <span class="metric-label">{escape(title)}</span>
+          </div>
           <div class="metric-value">{format_count(value)}</div>
           <div class="metric-note">
-            <span class="metric-dot" style="background:{accent}"></span>
             {escape(note)}
           </div>
         </div>
@@ -763,7 +925,7 @@ def render_topline(page_name: str) -> None:
             <span style="color:#A8B5C3">/</span>
             <strong>{escape(page_name)}</strong>
           </div>
-          <div class="topline-chip">Research prototype</div>
+          <div class="topline-chip">Sentiment Analysis · MBG</div>
         </div>
         """,
         unsafe_allow_html=True,
@@ -774,12 +936,16 @@ def go_to_analysis() -> None:
     st.session_state["page_nav"] = "Sentiment Analysis"
 
 
+def set_active_page(page_name: str) -> None:
+    st.session_state["page_nav"] = page_name
+
+
 def render_footer() -> None:
     st.markdown(
         """
         <div class="app-footer">
           <span>MBG Insight — Sentiment Analysis Platform</span>
-          <span>Statistics from the labeled research dataset</span>
+          <span>Statistics from the labeled post dataset</span>
         </div>
         """,
         unsafe_allow_html=True,
@@ -875,9 +1041,9 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
         st.markdown(
             """
             <div class="page-kicker">Overview</div>
-            <h1 class="page-title">Your sentiment overview</h1>
+            <h1 class="page-title">Public Sentiment Overview</h1>
             <p class="page-subtitle">
-              Explore how people feel about the Makan Bergizi Gratis program.
+              Public opinion on Indonesia's Free Nutritious Meal program.
             </p>
             """,
             unsafe_allow_html=True,
@@ -893,7 +1059,7 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
             )
         with action_column:
             st.button(
-                "Analyze a review  →",
+                "Analyze a Post  →",
                 type="primary",
                 width="stretch",
                 on_click=go_to_analysis,
@@ -916,33 +1082,36 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
 
     metric_columns = st.columns(4, gap="small")
     with metric_columns[0]:
-        render_metric_card("Total Reviews", total, "Valid labeled reviews", "#3B82C4")
+        render_metric_card("Total Posts", total, "Valid labeled posts", ACCENT_COLOR)
     with metric_columns[1]:
         render_metric_card(
-            "Positive Reviews",
+            "Positive Posts",
             counts["positif"],
-            f'{percentages["positif"]:.1f}% of valid reviews',
+            f'{percentages["positif"]:.1f}% of valid posts',
             COLORS["positif"],
         )
     with metric_columns[2]:
         render_metric_card(
-            "Negative Reviews",
+            "Negative Posts",
             counts["negatif"],
-            f'{percentages["negatif"]:.1f}% of valid reviews',
+            f'{percentages["negatif"]:.1f}% of valid posts',
             COLORS["negatif"],
         )
     with metric_columns[3]:
         render_metric_card(
-            "Neutral Reviews",
+            "Neutral Posts",
             counts["netral"],
-            f'{percentages["netral"]:.1f}% of valid reviews',
+            f'{percentages["netral"]:.1f}% of valid posts',
             COLORS["netral"],
         )
 
-    st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
     chart_columns = st.columns([0.95, 1.35], gap="small")
     chart_order = ("positif", "negatif", "netral")
-    labels = [DISPLAY_LABELS[sentiment] for sentiment in chart_order]
+    labels = [
+        f"{SENTIMENT_SYMBOLS[sentiment]} {DISPLAY_LABELS[sentiment]}"
+        for sentiment in chart_order
+    ]
     values = [counts[sentiment] for sentiment in chart_order]
     colors = [COLORS[sentiment] for sentiment in chart_order]
 
@@ -953,60 +1122,48 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                 <div class="panel-header">
                   <div>
                     <div class="section-heading">Sentiment distribution</div>
-                    <div class="section-caption">Share of valid labeled reviews</div>
+                    <div class="section-caption">Share of valid labeled posts</div>
                   </div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
-            donut_column, legend_column = st.columns([0.85, 1.15], vertical_alignment="center")
-            with donut_column:
-                donut = go.Figure(
-                    go.Pie(
-                        labels=labels,
-                        values=values,
-                        hole=0.70,
-                        sort=False,
-                        direction="clockwise",
-                        marker={"colors": colors, "line": {"color": "#FFFFFF", "width": 3}},
-                        textinfo="none",
-                        hovertemplate="%{label}: %{value} (%{percent})<extra></extra>",
-                    )
+            donut = go.Figure(
+                go.Pie(
+                    labels=labels,
+                    values=values,
+                    hole=0.70,
+                    sort=False,
+                    direction="clockwise",
+                    marker={"colors": colors, "line": {"color": "#FFFFFF", "width": 3}},
+                    textinfo="none",
+                    hovertemplate="%{label}: %{value} posts (%{percent})<extra></extra>",
                 )
-                donut.add_annotation(
-                    x=0.5,
-                    y=0.53,
-                    text=f"<b>{format_count(total)}</b><br><span style='font-size:10px'>reviews</span>",
-                    showarrow=False,
-                    font={"size": 22, "color": "#10243D"},
-                )
-                donut.update_layout(
-                    height=190,
-                    margin={"l": 0, "r": 0, "t": 0, "b": 0},
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(0,0,0,0)",
-                    showlegend=False,
-                )
-                st.plotly_chart(donut, width="stretch", config={"displayModeBar": False})
-            with legend_column:
-                for sentiment in chart_order:
-                    st.markdown(
-                        f"""
-                        <div style="display:grid;grid-template-columns:10px 1fr auto;
-                                    gap:7px;align-items:center;margin:8px 0;color:#183654;
-                                    font-size:12px">
-                          <span style="width:8px;height:8px;border-radius:50%;
-                                       background:{COLORS[sentiment]}"></span>
-                          <span>{DISPLAY_LABELS[sentiment]}<br>
-                            <span style="color:#718096;font-size:11px">
-                              {format_count(counts[sentiment])} reviews
-                            </span>
-                          </span>
-                          <strong>{percentages[sentiment]:.1f}%</strong>
-                        </div>
-                        """,
-                        unsafe_allow_html=True,
-                    )
+            )
+            donut.add_annotation(
+                x=0.5,
+                y=0.46,
+                text=f"<b>{format_count(total)}</b><br><span style='font-size:12px'>posts</span>",
+                showarrow=False,
+                font={"size": 22, "color": "#1A2433"},
+            )
+            donut.update_layout(
+                height=230,
+                margin={"l": 0, "r": 0, "t": 34, "b": 0},
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 12},
+                showlegend=True,
+                legend={
+                    "orientation": "h",
+                    "xanchor": "center",
+                    "x": 0.5,
+                    "yanchor": "bottom",
+                    "y": 1.12,
+                    "font": {"size": 12, "color": "#5B6B80"},
+                },
+            )
+            st.plotly_chart(donut, width="stretch", config={"displayModeBar": False})
 
     with chart_columns[1]:
         with st.container(border=True):
@@ -1015,7 +1172,7 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                 <div class="panel-header">
                   <div>
                     <div class="section-heading">Daily sentiment trend</div>
-                    <div class="section-caption">Volume of labeled reviews over time</div>
+                    <div class="section-caption">Number of labeled posts per day</div>
                   </div>
                 </div>
                 """,
@@ -1023,21 +1180,29 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
             )
             daily = daily_sentiment_trend(filtered_reviews)
             if daily.empty:
-                st.info("Data tanggal tidak tersedia untuk menampilkan tren harian.")
+                st.info("Date information is not available for the daily trend.")
             else:
                 trend = go.Figure()
+                daily_totals = daily.sum(axis=1).replace(0, 1)
+                daily_percentages = daily.div(daily_totals, axis=0) * 100
                 for sentiment in chart_order:
                     trend.add_trace(
                         go.Scatter(
                             x=daily.index,
                             y=daily[sentiment],
-                            name=DISPLAY_LABELS[sentiment],
-                            mode="lines+markers",
-                            line={"color": COLORS[sentiment], "width": 2.2},
-                            marker={"size": 4.5, "color": COLORS[sentiment]},
+                            customdata=daily_percentages[sentiment],
+                            name=f"{SENTIMENT_SYMBOLS[sentiment]} {DISPLAY_LABELS[sentiment]}",
+                            mode="lines",
+                            line={
+                                "color": COLORS[sentiment],
+                                "width": 2.2,
+                                "shape": "spline",
+                            },
                             hovertemplate=(
                                 f"<b>{DISPLAY_LABELS[sentiment]}</b><br>"
-                                "%{x|%d %b %Y}: %{y} reviews<extra></extra>"
+                                "%{x|%d %b %Y}<br>"
+                                "%{y} posts · %{customdata:.1f}% of daily posts"
+                                "<extra></extra>"
                             ),
                         )
                     )
@@ -1046,7 +1211,7 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                     margin={"l": 6, "r": 12, "t": 8, "b": 4},
                     paper_bgcolor="rgba(0,0,0,0)",
                     plot_bgcolor="rgba(0,0,0,0)",
-                    font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 10},
+                    font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 12},
                     hovermode="x unified",
                     legend={
                         "orientation": "h",
@@ -1054,24 +1219,24 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                         "y": 1.02,
                         "xanchor": "right",
                         "x": 1,
-                        "font": {"size": 10, "color": "#5D7189"},
+                        "font": {"size": 12, "color": "#5B6B80"},
                     },
                     xaxis={
                         "showgrid": False,
-                        "tickfont": {"color": "#718096", "size": 10},
+                        "tickfont": {"color": "#5B6B80", "size": 12},
                         "tickformat": "%d %b",
                     },
                     yaxis={
                         "showgrid": True,
-                        "gridcolor": "#EDF1F5",
+                        "gridcolor": "#E9EEF4",
                         "zeroline": False,
-                        "tickfont": {"color": "#718096", "size": 10},
+                        "tickfont": {"color": "#5B6B80", "size": 12},
                         "nticks": 5,
                     },
                 )
                 st.plotly_chart(trend, width="stretch", config={"displayModeBar": False})
 
-    st.markdown("<div style='height:2px'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
     with st.container(border=True):
         kw_header_col, kw_mode_col = st.columns([2.2, 0.8], vertical_alignment="center")
         with kw_header_col:
@@ -1102,10 +1267,10 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                 st.markdown(
                     f"""
                     <div style="display:flex;align-items:center;gap:7px;margin:4px 0 6px;
-                                color:#10243D;font-size:13px;font-weight:700">
+                                color:#1A2433;font-size:13px;font-weight:700">
                       <span style="width:8px;height:8px;border-radius:50%;
                                    background:{COLORS[sentiment]}"></span>
-                      <span>{DISPLAY_LABELS[sentiment]}</span>
+                      <span>{sentiment_label_html(sentiment)}</span>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -1117,7 +1282,7 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                     top_n=10,
                 )
                 if not top_terms:
-                    st.info("Tidak cukup kata untuk ditampilkan.")
+                    st.info("Not enough words to display.")
                 else:
                     terms = [item[0] for item in reversed(top_terms)]
                     freqs = [item[1] for item in reversed(top_terms)]
@@ -1130,7 +1295,7 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                             marker={"color": COLORS[sentiment]},
                             text=freqs,
                             textposition="outside",
-                            textfont={"size": 10, "color": "#718096"},
+                            textfont={"size": 12, "color": "#5B6B80"},
                             hovertemplate="<b>%{y}</b>: %{x}x<extra></extra>",
                         )
                     )
@@ -1139,34 +1304,34 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                         margin={"l": 4, "r": 26, "t": 4, "b": 4},
                         paper_bgcolor="rgba(0,0,0,0)",
                         plot_bgcolor="rgba(0,0,0,0)",
-                        font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 10},
+                        font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 12},
                         xaxis={
                             "showgrid": True,
-                            "gridcolor": "#EDF1F5",
+                            "gridcolor": "#E9EEF4",
                             "zeroline": False,
-                            "tickfont": {"color": "#718096", "size": 9},
+                            "tickfont": {"color": "#5B6B80", "size": 12},
                             "range": [0, max_freq * 1.18],
                             "nticks": 4,
                         },
                         yaxis={
                             "showgrid": False,
-                            "tickfont": {"color": "#183654", "size": 10.5},
+                            "tickfont": {"color": "#1A2433", "size": 12},
                         },
                         showlegend=False,
                     )
                     st.plotly_chart(kw_fig, width="stretch", config={"displayModeBar": False})
 
-    st.markdown("<div style='height:2px'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
     with st.container(border=True):
         st.markdown(
             """
             <div style="display:flex;align-items:center;justify-content:space-between;
                         margin-bottom:13px">
               <div>
-                <div class="section-heading">Recent analyses</div>
-                <div class="section-caption">Latest labeled reviews from the dataset</div>
+                <div class="section-heading">Recent posts</div>
+                <div class="section-caption">Latest labeled posts from the dataset</div>
               </div>
-              <span class="topline-chip">Research dataset</span>
+              <span class="topline-chip">Labeled dataset</span>
             </div>
             """,
             unsafe_allow_html=True,
@@ -1178,11 +1343,11 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
             kind="stable",
         ).head(4)
         if recent.empty:
-            st.info("Tidak ada ulasan valid untuk ditampilkan.")
+            st.info("There are no valid posts to display.")
         else:
             header = """
             <div class="recent-row recent-header">
-              <span>REVIEW TEXT</span><span>DATE</span><span>PREDICTED CATEGORY</span>
+              <span>POST TEXT</span><span>DATE</span><span>SENTIMENT</span>
             </div>
             """
             rows = []
@@ -1209,7 +1374,7 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                       <span title="{review}">{short_review}</span>
                       <span>{date_text}</span>
                       <span><b class="sentiment-pill {pill_classes[sentiment]}">
-                        {DISPLAY_LABELS[sentiment]}
+                        {sentiment_label_html(sentiment)}
                       </b></span>
                     </div>
                     """
@@ -1218,17 +1383,18 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                 header.strip() + "".join(row.strip() for row in rows),
                 unsafe_allow_html=True,
             )
+    render_session_dashboard_history()
     render_footer()
 
 
 EXAMPLE_TEXTS = {
-    "Positif": (
+    "Positive": (
         "Program MBG sangat membantu siswa dalam mendapatkan makanan bergizi di sekolah."
     ),
-    "Negatif": (
+    "Negative": (
         "Porsi makanan terlalu sedikit dan distribusinya sering terlambat."
     ),
-    "Netral": (
+    "Neutral": (
         "Program MBG dilaksanakan di sekolah setiap hari Senin hingga Jumat."
     ),
 }
@@ -1305,13 +1471,14 @@ def render_sentiment_result(result: dict) -> None:
             width="stretch",
         )
 
-    is_mixed, mixed_reason = detect_mixed_sentiment(result["text"], scores)
+    is_mixed, _ = detect_mixed_sentiment(result["text"], scores)
     mixed_banner = ""
     if is_mixed:
         mixed_banner = (
             '<div style="margin:-10px 0 16px;padding:9px 13px;border-radius:8px;'
             'background:#FFF8E6;border:1px solid #F2D68A;color:#8A5A00;font-size:12px">'
-            f'<strong>Catatan:</strong> {escape(mixed_reason)}.'
+            "<strong>Note:</strong> Potentially mixed sentiment; contrasting wording "
+            "or closely balanced probabilities were detected."
             '</div>'
         )
 
@@ -1320,7 +1487,7 @@ def render_sentiment_result(result: dict) -> None:
         <div class="result-card {panel_class}">
           <div>
             <div class="result-caption">Predicted sentiment</div>
-            <div class="result-category">{DISPLAY_LABELS[sentiment]}</div>
+            <div class="result-category">{sentiment_label_html(sentiment)}</div>
           </div>
           <div>
             <div class="result-confidence">{confidence * 100:.1f}%</div>
@@ -1338,7 +1505,7 @@ def render_sentiment_result(result: dict) -> None:
             f"""
             <div class="probability-row">
               <div class="probability-label">
-                <span>{DISPLAY_LABELS[label]}</span><span>{percent:.1f}%</span>
+                <span>{sentiment_label_html(label)}</span><span>{percent:.1f}%</span>
               </div>
               <div class="probability-track">
                 <div class="probability-fill"
@@ -1352,7 +1519,7 @@ def render_sentiment_result(result: dict) -> None:
         f"""
         <div style="display:flex;align-items:center;justify-content:space-between;
                     margin-top:17px">
-          <span class="analysis-label" style="margin:0">Submitted review</span>
+          <span class="analysis-label" style="margin:0">Analyzed post</span>
           <span class="status-chip">IndoBERT · CPU</span>
         </div>
         <div class="submitted-review">“{escape(result["text"])}”</div>
@@ -1360,7 +1527,7 @@ def render_sentiment_result(result: dict) -> None:
         unsafe_allow_html=True,
     )
     st.button(
-        "Analyze another review  →",
+        "Analyze another post  →",
         key="analyze_another",
         type="primary",
         width="stretch",
@@ -1370,19 +1537,237 @@ def render_sentiment_result(result: dict) -> None:
 
 def history_frame() -> pd.DataFrame:
     history = st.session_state.get("analysis_history", [])
-    return pd.DataFrame(
-        [
+    columns = [
+        "Timestamp",
+        "Source",
+        "Sentiment",
+        "Confidence",
+        "Text",
+        "Mixed sentiment note",
+        "Negative probability",
+        "Neutral probability",
+        "Positive probability",
+    ]
+    rows = []
+    for item in history:
+        scores = item["probabilities"]
+        rows.append(
             {
                 "Timestamp": item["timestamp"],
-                "Text": item["text"],
+                "Source": {
+                    "Single review": "Single post",
+                    "Batch CSV": "Batch CSV",
+                }.get(item.get("source", "Single review"), "Single post"),
                 "Sentiment": DISPLAY_LABELS[item["sentimen"]],
-                "Negative probability": item["probabilities"]["negatif"],
-                "Neutral probability": item["probabilities"]["netral"],
-                "Positive probability": item["probabilities"]["positif"],
+                "Confidence": item.get("confidence", max(scores.values())),
+                "Text": item["text"],
+                "Mixed sentiment note": (
+                    "-"
+                    if item.get("mixed_note", "-") == "-"
+                    else "Potentially mixed sentiment"
+                ),
+                "Negative probability": scores["negatif"],
+                "Neutral probability": scores["netral"],
+                "Positive probability": scores["positif"],
             }
-            for item in history
+        )
+    return pd.DataFrame(rows, columns=columns)
+
+
+def append_analysis_history(records: list[dict]) -> int:
+    history = list(records) + list(st.session_state.get("analysis_history", []))
+    omitted = max(0, len(history) - MAX_SESSION_HISTORY)
+    st.session_state["analysis_history"] = history[:MAX_SESSION_HISTORY]
+    return omitted
+
+
+def clear_session_history() -> None:
+    st.session_state["analysis_history"] = []
+    st.session_state.pop("analysis_result", None)
+    st.session_state.pop("batch_result_df", None)
+
+
+def filter_analysis_history(
+    history: pd.DataFrame,
+    query: str = "",
+    sentiment: str = "All",
+    source: str = "All",
+    hidden_terms: str = "",
+) -> pd.DataFrame:
+    filtered = history.copy()
+    if query.strip():
+        query_text = query.strip().casefold()
+        filtered = filtered.loc[
+            filtered["Text"].fillna("").astype(str).map(
+                lambda text: query_text in text.casefold()
+            )
         ]
-    )
+    if sentiment != "All":
+        filtered = filtered.loc[filtered["Sentiment"] == sentiment]
+    if source != "All":
+        filtered = filtered.loc[filtered["Source"] == source]
+
+    terms = [term.strip() for term in hidden_terms.split(",") if term.strip()]
+    if terms:
+        patterns = [
+            re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE)
+            for term in terms
+        ]
+        matches_hidden_term = filtered["Text"].fillna("").astype(str).map(
+            lambda text: any(pattern.search(text) for pattern in patterns)
+        )
+        filtered = filtered.loc[~matches_hidden_term]
+    return filtered
+
+
+def render_session_dashboard_history() -> None:
+    history = history_frame()
+    with st.container(border=True):
+        header_column, action_column = st.columns(
+            [1.8, 1],
+            vertical_alignment="center",
+        )
+        with header_column:
+            st.markdown(
+                """
+                <div class="section-heading">Your predictions this session</div>
+                <div class="section-caption">
+                  IndoBERT predictions, separate from labeled dataset statistics.
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with action_column:
+            st.markdown(
+                '<div style="text-align:right"><span class="topline-chip">'
+                "SESSION ONLY</span></div>",
+                unsafe_allow_html=True,
+            )
+
+        if history.empty:
+            st.info("Your predictions will appear here.")
+            st.button(
+                "Analyze a post  →",
+                key="session_history_analyze",
+                type="primary",
+                on_click=go_to_analysis,
+            )
+            return
+
+        counts = history["Sentiment"].value_counts()
+        metric_columns = st.columns(4, gap="small")
+        metrics = (
+            ("Session analyses", len(history), "Predictions in this session", ACCENT_COLOR),
+            ("Positive", int(counts.get("Positive", 0)), "Model predictions", COLORS["positif"]),
+            ("Negative", int(counts.get("Negative", 0)), "Model predictions", COLORS["negatif"]),
+            ("Neutral", int(counts.get("Neutral", 0)), "Model predictions", COLORS["netral"]),
+        )
+        for column, (title, value, note, accent) in zip(metric_columns, metrics):
+            with column:
+                render_metric_card(title, value, note, accent)
+
+        with st.expander("Filter your analyses", expanded=True):
+            query_column, sentiment_column, source_column = st.columns(
+                [1.5, 1, 1],
+                gap="small",
+            )
+            with query_column:
+                query = st.text_input(
+                    "Search post text",
+                    placeholder="Search a word or phrase",
+                    key="dashboard_history_search",
+                    type="search",
+                )
+            with sentiment_column:
+                sentiment = st.selectbox(
+                    "Sentiment",
+                    ("All", "Positive", "Negative", "Neutral"),
+                    key="dashboard_history_sentiment",
+                )
+            with source_column:
+                source = st.selectbox(
+                    "Analysis source",
+                    ("All", "Single post", "Batch CSV"),
+                    key="dashboard_history_source",
+                )
+            hidden_terms = st.text_input(
+                "Hide posts containing these words or phrases",
+                placeholder="Enter words or phrases, separated by commas",
+                key="dashboard_history_hidden_terms",
+            )
+            st.markdown(
+                '<div class="session-filter-caption">'
+                "These terms only filter this list; predictions and dataset statistics "
+                "remain unchanged."
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+        filtered = filter_analysis_history(
+            history,
+            query=query,
+            sentiment=sentiment,
+            source=source,
+            hidden_terms=hidden_terms,
+        )
+        st.caption(f"Showing {len(filtered):,} of {len(history):,} session predictions.")
+        if filtered.empty:
+            st.info("No predictions match these filters.")
+        else:
+            display_filtered = filtered.copy()
+            display_filtered["Sentiment"] = display_filtered["Sentiment"].map(
+                lambda label: DISPLAY_LABELS_WITH_ICONS.get(label, label)
+            )
+            st.dataframe(
+                display_filtered,
+                hide_index=True,
+                width="stretch",
+                height=min(360, 42 + len(filtered) * 38),
+                column_config={
+                    "Timestamp": st.column_config.TextColumn("Timestamp", width="small"),
+                    "Source": st.column_config.TextColumn("Source", width="small"),
+                    "Sentiment": st.column_config.TextColumn("Sentiment", width="small"),
+                    "Confidence": st.column_config.NumberColumn(
+                        "Confidence",
+                        format="percent",
+                    ),
+                    "Text": st.column_config.TextColumn("Post text", width="large"),
+                    "Mixed sentiment note": st.column_config.TextColumn(
+                        "Sentiment note",
+                        width="medium",
+                    ),
+                    "Negative probability": st.column_config.NumberColumn(
+                        "Negative",
+                        format="percent",
+                    ),
+                    "Neutral probability": st.column_config.NumberColumn(
+                        "Neutral",
+                        format="percent",
+                    ),
+                    "Positive probability": st.column_config.NumberColumn(
+                        "Positive",
+                        format="percent",
+                    ),
+                },
+            )
+
+        action_columns = st.columns([1, 1, 3], gap="small")
+        with action_columns[0]:
+            st.download_button(
+                "Download filtered CSV",
+                data=filtered.to_csv(index=False).encode("utf-8-sig"),
+                file_name="mbg_session_analysis_history.csv",
+                mime="text/csv",
+                disabled=filtered.empty,
+                width="stretch",
+            )
+        with action_columns[1]:
+            st.button(
+                "Clear session history",
+                key="clear_dashboard_history",
+                on_click=clear_session_history,
+                width="stretch",
+            )
 
 
 def read_uploaded_csv(uploaded_file) -> pd.DataFrame:
@@ -1398,7 +1783,7 @@ def read_uploaded_csv(uploaded_file) -> pd.DataFrame:
             )
         except Exception as exc:
             last_error = exc
-    raise ValueError(f"Gagal membaca file CSV: {last_error}")
+    raise ValueError(f"Could not read the CSV file: {last_error}")
 
 
 def predict_sentiment_batch(
@@ -1454,9 +1839,9 @@ def render_batch_analysis() -> None:
         st.markdown(
             """
             <div class="analysis-label">01 / Batch CSV upload</div>
-            <div class="analysis-panel-title">Upload multiple reviews at once</div>
+            <div class="analysis-panel-title">Analyze multiple posts at once</div>
             <div class="analysis-panel-caption">
-              Upload a CSV file (comma or semicolon separated), choose the text column,
+              Upload a CSV file (comma- or semicolon-separated), choose the post text column,
               and run IndoBERT sentiment classification in batch.
             </div>
             """,
@@ -1470,7 +1855,7 @@ def render_batch_analysis() -> None:
         )
 
         if uploaded_file is None:
-            st.info("Unggah file `.csv` yang berisi kolom teks ulasan untuk memulai analisis batch.")
+            st.info("Upload a `.csv` file with a post text column to begin batch analysis.")
             return
 
         try:
@@ -1480,7 +1865,7 @@ def render_batch_analysis() -> None:
             return
 
         if df_upload.empty:
-            st.warning("File CSV kosong.")
+            st.warning("The CSV file is empty.")
             return
 
         columns = df_upload.columns.tolist()
@@ -1492,7 +1877,7 @@ def render_batch_analysis() -> None:
         col_select, col_btn = st.columns([1.4, 1], vertical_alignment="bottom")
         with col_select:
             text_col = st.selectbox(
-                "Pilih kolom teks yang akan dianalisis",
+                "Choose the post text column",
                 options=columns,
                 index=columns.index(default_col),
                 key="batch_text_column",
@@ -1508,20 +1893,20 @@ def render_batch_analysis() -> None:
         valid_mask = df_upload[text_col].fillna("").astype(str).str.strip().ne("")
         valid_count = int(valid_mask.sum())
         st.caption(
-            f"Terdeteksi **{len(df_upload):,}** baris ({valid_count:,} baris teks valid pada kolom `{text_col}`)."
+            f"Found **{len(df_upload):,}** rows ({valid_count:,} valid text posts in `{text_col}`)."
         )
         if valid_count > 200:
             st.warning(
-                "Jumlah baris cukup besar (>200). Proses inferensi IndoBERT di CPU mungkin memerlukan waktu beberapa menit."
+                "This file contains more than 200 rows. CPU analysis may take a few minutes."
             )
 
         if run_batch:
             if valid_count == 0:
-                st.warning("Tidak ada teks valid untuk dianalisis pada kolom yang dipilih.")
+                st.warning("No valid post text was found in the selected column.")
             else:
                 df_valid = df_upload.loc[valid_mask].copy().reset_index(drop=True)
                 texts = df_valid[text_col].astype(str).str.strip().tolist()
-                progress = st.progress(0.0, text="Memproses analisis sentimen batch...")
+                progress = st.progress(0.0, text="Analyzing posts in batch...")
                 preds = predict_sentiment_batch(texts, batch_size=16, progress_bar=progress)
                 progress.empty()
 
@@ -1529,10 +1914,35 @@ def render_batch_analysis() -> None:
                 result_df = pd.concat([df_valid, pred_df], axis=1)
                 st.session_state["batch_result_df"] = result_df
                 st.session_state["batch_text_col"] = text_col
+                batch_timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                history_records = []
+                for text_item, prediction in zip(texts, preds):
+                    scores = {
+                        "negatif": prediction["prob_negatif"],
+                        "netral": prediction["prob_netral"],
+                        "positif": prediction["prob_positif"],
+                    }
+                    history_records.append(
+                        {
+                            "timestamp": batch_timestamp,
+                            "text": text_item,
+                            "sentimen": prediction["sentimen"],
+                            "probabilities": scores,
+                            "confidence": prediction["confidence"],
+                            "mixed_note": prediction["catatan"],
+                            "source": "Batch CSV",
+                        }
+                    )
+                omitted = append_analysis_history(history_records)
+                if omitted:
+                    st.info(
+                        f"Session history keeps the {MAX_SESSION_HISTORY} most recent "
+                        "predictions. The batch CSV still includes every row."
+                    )
 
     result_df = st.session_state.get("batch_result_df")
     if result_df is not None and not result_df.empty:
-        st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
         total = len(result_df)
         counts = sentiment_counts(result_df)
         percentages = {
@@ -1541,7 +1951,7 @@ def render_batch_analysis() -> None:
 
         m_cols = st.columns(4, gap="small")
         with m_cols[0]:
-            render_metric_card("Total Analyzed", total, "Batch predictions", "#3B82C4")
+            render_metric_card("Total Analyzed", total, "Batch predictions", ACCENT_COLOR)
         with m_cols[1]:
             render_metric_card(
                 "Positive",
@@ -1564,7 +1974,7 @@ def render_batch_analysis() -> None:
                 COLORS["netral"],
             )
 
-        st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='height:24px'></div>", unsafe_allow_html=True)
         with st.container(border=True):
             h_col, dl_col = st.columns([1.8, 1], vertical_alignment="center")
             with h_col:
@@ -1572,7 +1982,7 @@ def render_batch_analysis() -> None:
                     """
                     <div class="section-heading">Batch prediction results</div>
                     <div class="section-caption">
-                      Preview of labeled reviews ready to export
+                      Preview of labeled posts ready to export
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -1587,22 +1997,35 @@ def render_batch_analysis() -> None:
                     width="stretch",
                 )
 
-            mixed_count = int((result_df["catatan"] != "-").sum()) if "catatan" in result_df.columns else 0
+            mixed_count = (
+                int((result_df["catatan"] != "-").sum())
+                if "catatan" in result_df.columns
+                else 0
+            )
             if mixed_count > 0:
                 st.caption(
-                    f"Catatan: **{mixed_count}** ulasan terdeteksi berpotensi mengandung sentimen campuran/kontras (lihat kolom `catatan`)."
+                    f"**{mixed_count}** posts may contain mixed sentiment (see the note column)."
                 )
 
+            display_df = result_df.copy()
+            display_df["sentimen"] = display_df["sentimen"].map(
+                lambda sentiment: sentiment_label_text(sentiment)
+            )
+            display_df["catatan"] = display_df["catatan"].map(
+                lambda note: "-" if note == "-" else "Potentially mixed sentiment"
+            )
             st.dataframe(
-                result_df,
+                display_df,
                 hide_index=True,
                 width="stretch",
                 height=min(420, 48 + len(result_df) * 35),
                 column_config={
+                    "sentimen": st.column_config.TextColumn("Sentiment"),
                     "confidence": st.column_config.NumberColumn("Confidence", format="percent"),
-                    "prob_negatif": st.column_config.NumberColumn("Prob. Negatif", format="percent"),
-                    "prob_netral": st.column_config.NumberColumn("Prob. Netral", format="percent"),
-                    "prob_positif": st.column_config.NumberColumn("Prob. Positif", format="percent"),
+                    "catatan": st.column_config.TextColumn("Sentiment note"),
+                    "prob_negatif": st.column_config.NumberColumn("Negative probability", format="percent"),
+                    "prob_netral": st.column_config.NumberColumn("Neutral probability", format="percent"),
+                    "prob_positif": st.column_config.NumberColumn("Positive probability", format="percent"),
                 },
             )
 
@@ -1612,18 +2035,19 @@ def render_analysis_page() -> None:
     st.markdown(
         """
         <div class="page-kicker">Text classification</div>
-        <h1 class="page-title">Every review has a story.</h1>
+        <h1 class="page-title">Every post has a story.</h1>
         <p class="page-subtitle">
-          Analyze an MBG review and understand the sentiment behind it.
+          Analyze a post and understand the sentiment behind it.
         </p>
         """,
         unsafe_allow_html=True,
     )
 
-    analysis_mode = st.radio(
+    analysis_mode = st.segmented_control(
         "Analysis mode",
-        ("Single Review", "Batch Upload (CSV)"),
-        horizontal=True,
+        options=("Single Post", "Batch Upload (CSV)"),
+        default="Single Post",
+        selection_mode="single",
         label_visibility="collapsed",
         key="analysis_mode",
     )
@@ -1639,14 +2063,14 @@ def render_analysis_page() -> None:
         with st.container(border=True):
             st.markdown(
                 """
-                <div class="analysis-label">01 / Review input</div>
+                    <div class="analysis-label">01 / Post input</div>
                 <div class="analysis-panel-title">What would you like to analyze?</div>
-                <div class="analysis-panel-caption">Enter one review about the MBG program.</div>
+                    <div class="analysis-panel-caption">Enter one post about the MBG program.</div>
                 """,
                 unsafe_allow_html=True,
             )
             text = st.text_area(
-                "Review text",
+                "Post text",
                 placeholder=(
                     "Example: Program MBG sangat membantu siswa dalam mendapatkan "
                     "makanan bergizi di sekolah..."
@@ -1660,11 +2084,11 @@ def render_analysis_page() -> None:
             st.markdown(
                 f"""
                 <div class="input-meta">
-                  <span>Bahasa Indonesia</span>
+                  <span>Post text</span>
                   <span>{char_count:,} / 5,000 characters</span>
                 </div>
                 <div class="input-help">
-                  10–5,000 characters after trimming. Spaces-only text is not accepted.
+                  Enter 10–5,000 characters. Spaces-only text is not accepted.
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -1687,7 +2111,7 @@ def render_analysis_page() -> None:
                 """
                 <div class="analysis-divider"></div>
                 <div class="analysis-panel-title" style="font-size:15px">
-                  Or try a sample review
+                  Or try a sample post
                 </div>
                 <div class="analysis-panel-caption" style="font-size:12px">
                   Select one to fill the input.
@@ -1708,19 +2132,24 @@ def render_analysis_page() -> None:
 
         if analyze_clicked:
             if len(text.strip()) < 10:
-                st.warning("Masukkan ulasan dengan minimal 10 karakter.")
+                st.warning("Enter a post with at least 10 characters.")
             else:
-                with st.spinner("Menganalisis ulasan dengan IndoBERT..."):
+                with st.spinner("Analyzing the post with IndoBERT..."):
                     prediction = predict_sentiment(text.strip())
                 result = {
                     "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                     "text": text.strip(),
                     **prediction,
                 }
+                _, mixed_note = detect_mixed_sentiment(
+                    result["text"],
+                    result["probabilities"],
+                )
+                result["source"] = "Single review"
+                result["confidence"] = max(result["probabilities"].values())
+                result["mixed_note"] = mixed_note
                 st.session_state["analysis_result"] = result
-                history = list(st.session_state.get("analysis_history", []))
-                history.insert(0, result)
-                st.session_state["analysis_history"] = history
+                append_analysis_history([result])
 
     with right_column:
         result = st.session_state.get("analysis_result")
@@ -1734,25 +2163,25 @@ def render_analysis_page() -> None:
                       <div class="analysis-label" style="margin:0">
                         02 / Sentiment result
                       </div>
-                      <span class="status-chip status-awaiting">Awaiting review</span>
+                      <span class="status-chip status-awaiting">Awaiting post</span>
                     </div>
                     <div class="empty-result">
                       <div class="empty-result-mark">
                         <svg width="32" height="32" viewBox="0 0 32 32" fill="none"
                              aria-hidden="true">
                           <path d="M7 24.5 4 27V9a4 4 0 0 1 4-4h16a4 4 0 0 1 4 4v11a4 4 0 0 1-4 4H7Z"
-                                stroke="#3B82C4" stroke-width="1.7" stroke-linejoin="round"/>
-                          <path d="M10 12h12M10 17h8" stroke="#3B82C4"
+                                stroke="#2F80ED" stroke-width="1.7" stroke-linejoin="round"/>
+                          <path d="M10 12h12M10 17h8" stroke="#2F80ED"
                                 stroke-width="1.7" stroke-linecap="round"/>
                         </svg>
                       </div>
                       <div class="empty-result-title">A little text. A clearer picture.</div>
                       <div class="empty-result-copy">
-                        Add a review on the left, then analyze it to see the sentiment,
+                        Add a post on the left, then analyze it to see the sentiment,
                         confidence, and probability breakdown.
                       </div>
                       <div class="panel-stepper">
-                        <div class="panel-step"><div class="step-index">1</div>Add a review</div>
+                        <div class="panel-step"><div class="step-index">1</div>Add a post</div>
                         <div class="panel-step"><div class="step-index">2</div>Run analysis</div>
                         <div class="panel-step"><div class="step-index">3</div>Explore results</div>
                       </div>
@@ -1764,34 +2193,41 @@ def render_analysis_page() -> None:
     st.markdown(
         """
         <div class="notice-strip">
-          IndoBERT analyzes the text locally. Predictions are model outputs and may not
-          represent the full context of a review.
+          IndoBERT analyzes text on this device. Predictions are model outputs and may not
+          capture the full context of a post.
         </div>
         """,
         unsafe_allow_html=True,
     )
-    render_footer()
-
     st.markdown(
         """
         <div class="section-heading" style="margin-top:24px">Session analysis history</div>
         <div class="section-caption">
-          Predictions made in this session only; separate from the research dataset.
+          Predictions from this session only; separate from the labeled dataset.
         </div>
         """,
         unsafe_allow_html=True,
     )
     history = history_frame()
     if history.empty:
-        st.info("Belum ada prediksi pada sesi ini.")
+        st.info("There are no predictions in this session yet.")
     else:
+        display_history = history.copy()
+        display_history["Sentiment"] = display_history["Sentiment"].map(
+            lambda label: DISPLAY_LABELS_WITH_ICONS.get(label, label)
+        )
         st.dataframe(
-            history,
+            display_history,
             hide_index=True,
             width="stretch",
             height=min(300, 42 + len(history) * 38),
             column_config={
                 "Text": st.column_config.TextColumn("Text", width="large"),
+                "Source": st.column_config.TextColumn("Source", width="small"),
+                "Confidence": st.column_config.NumberColumn(
+                    "Confidence",
+                    format="percent",
+                ),
                 "Negative probability": st.column_config.NumberColumn(
                     "Negative probability",
                     format="percent",
@@ -1812,48 +2248,67 @@ def render_analysis_page() -> None:
             file_name="mbg_session_analysis_history.csv",
             mime="text/csv",
         )
+    render_footer()
 
 
 def main() -> None:
     apply_styles()
     st.session_state.setdefault("analysis_history", [])
+    st.session_state.setdefault("page_nav", "Dashboard")
+    brand_icon = base64.b64encode(BRAND_ICON_PATH.read_bytes()).decode("ascii")
 
     with st.sidebar:
         st.markdown(
-            """
+            f"""
             <div class="brand-lockup">
               <div class="brand-mark">
-                <svg width="20" height="20" viewBox="0 0 20 20" fill="none"
-                     aria-hidden="true">
-                  <rect x="2" y="2" width="16" height="16" rx="4" fill="white"/>
-                  <path d="M6 12V9M10 12V5M14 12V7" stroke="#3B82C4"
-                        stroke-width="1.8" stroke-linecap="round"/>
-                </svg>
+                <img src="data:image/png;base64,{brand_icon}" alt=""
+                     width="31" height="31">
               </div>
               <div>
                 <div class="brand-name">MBG Insight</div>
-                <div class="brand-caption">Sentiment analytics platform</div>
+                <div class="brand-caption">Sentiment analytics dashboard</div>
               </div>
             </div>
-            <div class="nav-caption">Workspace</div>
+            <div class="nav-caption">Menu</div>
             """,
             unsafe_allow_html=True,
         )
-        page = st.radio(
-            "Navigation",
-            ("Dashboard", "Sentiment Analysis"),
-            label_visibility="collapsed",
-            key="page_nav",
+        st.button(
+            "Dashboard",
+            key="nav_dashboard",
+            icon=":material/dashboard:",
+            type=(
+                "primary"
+                if st.session_state["page_nav"] == "Dashboard"
+                else "secondary"
+            ),
+            on_click=set_active_page,
+            args=("Dashboard",),
+            width="stretch",
         )
+        st.button(
+            "Sentiment Analysis",
+            key="nav_analysis",
+            icon=":material/rate_review:",
+            type=(
+                "primary"
+                if st.session_state["page_nav"] == "Sentiment Analysis"
+                else "secondary"
+            ),
+            on_click=set_active_page,
+            args=("Sentiment Analysis",),
+            width="stretch",
+        )
+        page = st.session_state["page_nav"]
         st.markdown(
             """
             <div class="sidebar-footer">
-              <div class="nav-caption" style="margin-left:0">Program MBG</div>
-              <div style="font-size:13px;color:#EAF0F6">Makan Bergizi Gratis</div>
-              Understanding public opinion,<br>
-              one review at a time.
-              <div style="margin-top:24px;font-size:9px;letter-spacing:.04em">
-                RESEARCH PROTOTYPE · LOCAL
+              <div class="nav-caption" style="margin-left:0">Free Nutritious Meal</div>
+              <div style="font-size:13px;color:#EAF0F6">MBG Program</div>
+              Tracking public opinion on the Free Nutritious Meal program.
+              <div style="margin-top:24px;font-size:12px;letter-spacing:.02em">
+                INDONESIA
               </div>
             </div>
             """,
