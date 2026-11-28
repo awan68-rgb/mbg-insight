@@ -1,6 +1,10 @@
+from collections import Counter
 from datetime import datetime
-from html import escape
+from html import escape, unescape
+import io
 from pathlib import Path
+import re
+import unicodedata
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -787,6 +791,83 @@ def sentiment_counts(reviews: pd.DataFrame) -> dict:
     return {sentiment: int(counts.get(sentiment, 0)) for sentiment in SENTIMENTS}
 
 
+def daily_sentiment_trend(reviews: pd.DataFrame) -> pd.DataFrame:
+    if "_created_at" not in reviews.columns:
+        return pd.DataFrame(columns=["positif", "negatif", "netral"])
+
+    valid = reviews.dropna(subset=["_created_at"]).copy()
+    if valid.empty:
+        return pd.DataFrame(columns=["positif", "negatif", "netral"])
+
+    valid["_date"] = valid["_created_at"].dt.floor("D")
+    daily = valid.groupby(["_date", "sentimen"]).size().unstack(fill_value=0)
+    for sentiment in ("positif", "negatif", "netral"):
+        if sentiment not in daily.columns:
+            daily[sentiment] = 0
+    return daily[["positif", "negatif", "netral"]].sort_index()
+
+
+SLANG_MAP = {
+    "yg": "yang", "spy": "supaya", "spt": "seperti", "sk": "suka",
+    "gak": "tidak", "ga": "tidak", "gk": "tidak", "tak": "tidak",
+    "tdk": "tidak", "ndak": "tidak", "ngga": "tidak", "nggak": "tidak",
+    "dgn": "dengan", "dg": "dengan", "utk": "untuk", "utuk": "untuk",
+    "krn": "karena", "krna": "karena", "karna": "karena",
+    "pd": "pada", "ttg": "tentang", "klo": "kalau", "kalo": "kalau",
+    "sdh": "sudah", "udh": "sudah", "udah": "sudah",
+    "blm": "belum", "lg": "lagi", "jg": "juga",
+    "bgt": "sangat", "banget": "sangat", "aja": "saja", "aj": "saja",
+    "msh": "masih", "msih": "masih", "ny": "nya", "mrk": "mereka",
+    "kt": "kita", "tp": "tapi",
+}
+
+KEYWORD_STOPWORDS = {
+    "yang", "dan", "di", "ke", "dari", "ini", "itu", "dengan", "untuk", "pada",
+    "adalah", "sebagai", "dalam", "oleh", "atau", "akan", "telah", "sudah",
+    "juga", "serta", "karena", "jika", "kalau", "agar", "supaya", "bahwa",
+    "saat", "ketika", "seperti", "bagi", "terhadap", "melalui", "secara",
+    "dapat", "bisa", "ada", "para", "nya", "pun", "lah", "kah", "ia", "dia",
+    "mereka", "kami", "kita", "saya", "aku", "kamu", "anda", "tersebut",
+    "hingga", "sampai", "sementara", "sedangkan", "namun", "tetapi", "tapi",
+    "jadi", "menjadi", "buat", "antara", "tentang", "soal", "masih", "lagi",
+    "hanya", "saja", "harus", "perlu", "bahkan", "maupun", "sehingga", "kini",
+    "baru", "lebih", "paling", "sangat", "cukup", "semua", "seluruh", "setiap",
+    "beberapa", "banyak", "satu", "dua", "tiga", "lain", "lainnya", "sendiri",
+    "masing", "setelah", "sebelum", "tahun", "hari", "bulan", "minggu", "orang",
+    "anak", "tidak", "bukan", "belum", "jangan", "tanpa", "tetap", "terus",
+    "mbg", "makan", "bergizi", "gratis", "program", "makanbergizigratis",
+    "rt", "amp", "via", "com", "http", "https",
+}
+
+
+def extract_top_keywords(
+    reviews: pd.DataFrame,
+    sentiment: str,
+    mode: str = "Unigram + Bigram",
+    top_n: int = 10,
+) -> list[tuple[str, int]]:
+    subset = reviews.loc[reviews["sentimen"] == sentiment, "full_text"]
+    counts: Counter[str] = Counter()
+
+    for raw in subset:
+        text = unescape(str(raw))
+        text = re.sub(r"https?://\S+|www\.\S+", " ", text)
+        text = re.sub(r"@\w+", " ", text)
+        text = re.sub(r"#(\w+)", r"\1", text)
+        text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii").lower()
+        text = re.sub(r"[^a-z\s]", " ", text)
+        tokens = [SLANG_MAP.get(word, word) for word in text.split()]
+        tokens = [word for word in tokens if len(word) >= 3 and word not in KEYWORD_STOPWORDS]
+
+        if mode in ("Unigram + Bigram", "Unigram only"):
+            counts.update(tokens)
+        if mode in ("Unigram + Bigram", "Bigram only"):
+            bigrams = [f"{tokens[i]} {tokens[i + 1]}" for i in range(len(tokens) - 1)]
+            counts.update(bigrams)
+
+    return counts.most_common(top_n)
+
+
 def render_dashboard(reviews: pd.DataFrame) -> None:
     render_topline("Dashboard")
     overview_column, controls_column = st.columns([1.7, 1], vertical_alignment="bottom")
@@ -859,7 +940,7 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
         )
 
     st.markdown("<div style='height:16px'></div>", unsafe_allow_html=True)
-    chart_columns = st.columns(2, gap="small")
+    chart_columns = st.columns([0.95, 1.35], gap="small")
     chart_order = ("positif", "negatif", "netral")
     labels = [DISPLAY_LABELS[sentiment] for sentiment in chart_order]
     values = [counts[sentiment] for sentiment in chart_order]
@@ -900,7 +981,7 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                     font={"size": 22, "color": "#10243D"},
                 )
                 donut.update_layout(
-                    height=154,
+                    height=190,
                     margin={"l": 0, "r": 0, "t": 0, "b": 0},
                     paper_bgcolor="rgba(0,0,0,0)",
                     plot_bgcolor="rgba(0,0,0,0)",
@@ -933,50 +1014,147 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                 """
                 <div class="panel-header">
                   <div>
-                    <div class="section-heading">Reviews by sentiment</div>
-                    <div class="section-caption">Number of reviews in each category</div>
+                    <div class="section-heading">Daily sentiment trend</div>
+                    <div class="section-caption">Volume of labeled reviews over time</div>
                   </div>
                 </div>
                 """,
                 unsafe_allow_html=True,
             )
-            bar = go.Figure(
-                go.Bar(
-                    x=values,
-                    y=labels,
-                    orientation="h",
-                    marker={"color": colors},
-                    text=values,
-                    textposition="outside",
-                    textfont={"size": 10, "color": "#718096"},
-                    hovertemplate="%{y}: %{x} reviews<extra></extra>",
+            daily = daily_sentiment_trend(filtered_reviews)
+            if daily.empty:
+                st.info("Data tanggal tidak tersedia untuk menampilkan tren harian.")
+            else:
+                trend = go.Figure()
+                for sentiment in chart_order:
+                    trend.add_trace(
+                        go.Scatter(
+                            x=daily.index,
+                            y=daily[sentiment],
+                            name=DISPLAY_LABELS[sentiment],
+                            mode="lines+markers",
+                            line={"color": COLORS[sentiment], "width": 2.2},
+                            marker={"size": 4.5, "color": COLORS[sentiment]},
+                            hovertemplate=(
+                                f"<b>{DISPLAY_LABELS[sentiment]}</b><br>"
+                                "%{x|%d %b %Y}: %{y} reviews<extra></extra>"
+                            ),
+                        )
+                    )
+                trend.update_layout(
+                    height=190,
+                    margin={"l": 6, "r": 12, "t": 8, "b": 4},
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="rgba(0,0,0,0)",
+                    font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 10},
+                    hovermode="x unified",
+                    legend={
+                        "orientation": "h",
+                        "yanchor": "bottom",
+                        "y": 1.02,
+                        "xanchor": "right",
+                        "x": 1,
+                        "font": {"size": 10, "color": "#5D7189"},
+                    },
+                    xaxis={
+                        "showgrid": False,
+                        "tickfont": {"color": "#718096", "size": 10},
+                        "tickformat": "%d %b",
+                    },
+                    yaxis={
+                        "showgrid": True,
+                        "gridcolor": "#EDF1F5",
+                        "zeroline": False,
+                        "tickfont": {"color": "#718096", "size": 10},
+                        "nticks": 5,
+                    },
                 )
+                st.plotly_chart(trend, width="stretch", config={"displayModeBar": False})
+
+    st.markdown("<div style='height:2px'></div>", unsafe_allow_html=True)
+    with st.container(border=True):
+        kw_header_col, kw_mode_col = st.columns([2.2, 0.8], vertical_alignment="center")
+        with kw_header_col:
+            st.markdown(
+                """
+                <div class="panel-header" style="margin-bottom:10px">
+                  <div>
+                    <div class="section-heading">Top keywords by sentiment</div>
+                    <div class="section-caption">
+                      Most frequent words &amp; phrases explaining each sentiment category
+                    </div>
+                  </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
             )
-            max_value = max(values, default=0)
-            bar.update_layout(
-                height=154,
-                margin={"l": 2, "r": 24, "t": 3, "b": 2},
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 10},
-                xaxis={
-                    "showgrid": True,
-                    "gridcolor": "#EDF1F5",
-                    "zeroline": False,
-                    "tickfont": {"color": "#718096"},
-                    "range": [0, max_value * 1.15 if max_value else 1],
-                    "ticksuffix": "",
-                    "nticks": 4,
-                },
-                yaxis={
-                    "showgrid": False,
-                    "tickfont": {"color": "#183654", "size": 11},
-                    "categoryorder": "array",
-                    "categoryarray": list(reversed(labels)),
-                },
-                showlegend=False,
+        with kw_mode_col:
+            kw_mode = st.selectbox(
+                "Keyword type",
+                ("Unigram + Bigram", "Unigram only", "Bigram only"),
+                label_visibility="collapsed",
+                key="dashboard_kw_mode",
             )
-            st.plotly_chart(bar, width="stretch", config={"displayModeBar": False})
+
+        kw_cols = st.columns(3, gap="small")
+        for col, sentiment in zip(kw_cols, chart_order):
+            with col:
+                st.markdown(
+                    f"""
+                    <div style="display:flex;align-items:center;gap:7px;margin:4px 0 6px;
+                                color:#10243D;font-size:13px;font-weight:700">
+                      <span style="width:8px;height:8px;border-radius:50%;
+                                   background:{COLORS[sentiment]}"></span>
+                      <span>{DISPLAY_LABELS[sentiment]}</span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                top_terms = extract_top_keywords(
+                    filtered_reviews,
+                    sentiment=sentiment,
+                    mode=kw_mode,
+                    top_n=10,
+                )
+                if not top_terms:
+                    st.info("Tidak cukup kata untuk ditampilkan.")
+                else:
+                    terms = [item[0] for item in reversed(top_terms)]
+                    freqs = [item[1] for item in reversed(top_terms)]
+                    max_freq = max(freqs, default=1)
+                    kw_fig = go.Figure(
+                        go.Bar(
+                            x=freqs,
+                            y=terms,
+                            orientation="h",
+                            marker={"color": COLORS[sentiment]},
+                            text=freqs,
+                            textposition="outside",
+                            textfont={"size": 10, "color": "#718096"},
+                            hovertemplate="<b>%{y}</b>: %{x}x<extra></extra>",
+                        )
+                    )
+                    kw_fig.update_layout(
+                        height=250,
+                        margin={"l": 4, "r": 26, "t": 4, "b": 4},
+                        paper_bgcolor="rgba(0,0,0,0)",
+                        plot_bgcolor="rgba(0,0,0,0)",
+                        font={"family": "Plus Jakarta Sans, Segoe UI, sans-serif", "size": 10},
+                        xaxis={
+                            "showgrid": True,
+                            "gridcolor": "#EDF1F5",
+                            "zeroline": False,
+                            "tickfont": {"color": "#718096", "size": 9},
+                            "range": [0, max_freq * 1.18],
+                            "nticks": 4,
+                        },
+                        yaxis={
+                            "showgrid": False,
+                            "tickfont": {"color": "#183654", "size": 10.5},
+                        },
+                        showlegend=False,
+                    )
+                    st.plotly_chart(kw_fig, width="stretch", config={"displayModeBar": False})
 
     st.markdown("<div style='height:2px'></div>", unsafe_allow_html=True)
     with st.container(border=True):
@@ -1066,6 +1244,29 @@ def clear_analysis() -> None:
     st.session_state.pop("analysis_result", None)
 
 
+CONTRASTIVE_PATTERN = re.compile(
+    r"\b(tapi|tetapi|namun|sayangnya|padahal|meski|meskipun|walau|walaupun)\b",
+    re.IGNORECASE,
+)
+
+
+def detect_mixed_sentiment(text: str, scores: dict) -> tuple[bool, str]:
+    match = CONTRASTIVE_PATTERN.search(str(text))
+    sorted_probs = sorted(scores.values(), reverse=True)
+    top_conf = sorted_probs[0] if sorted_probs else 0.0
+    margin = (sorted_probs[0] - sorted_probs[1]) if len(sorted_probs) >= 2 else 1.0
+
+    reasons = []
+    if match:
+        reasons.append(f"kata perlawanan '{match.group(0).lower()}'")
+    if top_conf < 0.65 or margin < 0.25:
+        reasons.append("probabilitas antar kelas berdekatan")
+
+    if reasons:
+        return True, "Potensi sentimen campuran (" + " & ".join(reasons) + ")"
+    return False, "-"
+
+
 def render_sentiment_result(result: dict) -> None:
     sentiment = result["sentimen"]
     panel_class = {
@@ -1104,6 +1305,16 @@ def render_sentiment_result(result: dict) -> None:
             width="stretch",
         )
 
+    is_mixed, mixed_reason = detect_mixed_sentiment(result["text"], scores)
+    mixed_banner = ""
+    if is_mixed:
+        mixed_banner = (
+            '<div style="margin:-10px 0 16px;padding:9px 13px;border-radius:8px;'
+            'background:#FFF8E6;border:1px solid #F2D68A;color:#8A5A00;font-size:12px">'
+            f'<strong>Catatan:</strong> {escape(mixed_reason)}.'
+            '</div>'
+        )
+
     st.markdown(
         f"""
         <div class="result-card {panel_class}">
@@ -1116,6 +1327,7 @@ def render_sentiment_result(result: dict) -> None:
             <div class="confidence-caption">confidence</div>
           </div>
         </div>
+        {mixed_banner}
         <div class="probability-heading">Probability breakdown</div>
         """,
         unsafe_allow_html=True,
@@ -1173,6 +1385,228 @@ def history_frame() -> pd.DataFrame:
     )
 
 
+def read_uploaded_csv(uploaded_file) -> pd.DataFrame:
+    raw_bytes = uploaded_file.getvalue()
+    last_error = None
+    for encoding in ("utf-8-sig", "cp1252"):
+        try:
+            return pd.read_csv(
+                io.BytesIO(raw_bytes),
+                sep=None,
+                engine="python",
+                encoding=encoding,
+            )
+        except Exception as exc:
+            last_error = exc
+    raise ValueError(f"Gagal membaca file CSV: {last_error}")
+
+
+def predict_sentiment_batch(
+    texts: list[str],
+    batch_size: int = 16,
+    progress_bar=None,
+) -> list[dict]:
+    import torch
+
+    tokenizer, model, id2label = load_model()
+    results: list[dict] = []
+    total = len(texts)
+
+    for start in range(0, total, batch_size):
+        chunk = texts[start : start + batch_size]
+        inputs = tokenizer(
+            chunk,
+            return_tensors="pt",
+            truncation=True,
+            padding=True,
+            max_length=MAX_LENGTH,
+        )
+        with torch.no_grad():
+            outputs = model(**inputs)
+            probs_batch = torch.softmax(outputs.logits, dim=1)
+
+        for text_item, probs in zip(chunk, probs_batch):
+            scores = {
+                id2label[idx]: float(probs[idx].item())
+                for idx in range(len(id2label))
+            }
+            pred_id = int(torch.argmax(probs).item())
+            _, mixed_reason = detect_mixed_sentiment(text_item, scores)
+            results.append(
+                {
+                    "sentimen": id2label[pred_id],
+                    "confidence": max(scores.values()),
+                    "catatan": mixed_reason,
+                    "prob_negatif": scores["negatif"],
+                    "prob_netral": scores["netral"],
+                    "prob_positif": scores["positif"],
+                }
+            )
+
+        if progress_bar is not None:
+            progress_bar.progress(min((start + len(chunk)) / total, 1.0))
+
+    return results
+
+
+def render_batch_analysis() -> None:
+    with st.container(border=True):
+        st.markdown(
+            """
+            <div class="analysis-label">01 / Batch CSV upload</div>
+            <div class="analysis-panel-title">Upload multiple reviews at once</div>
+            <div class="analysis-panel-caption">
+              Upload a CSV file (comma or semicolon separated), choose the text column,
+              and run IndoBERT sentiment classification in batch.
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+        uploaded_file = st.file_uploader(
+            "Upload CSV file",
+            type=["csv"],
+            label_visibility="collapsed",
+            key="batch_csv_uploader",
+        )
+
+        if uploaded_file is None:
+            st.info("Unggah file `.csv` yang berisi kolom teks ulasan untuk memulai analisis batch.")
+            return
+
+        try:
+            df_upload = read_uploaded_csv(uploaded_file)
+        except ValueError as err:
+            st.error(str(err))
+            return
+
+        if df_upload.empty:
+            st.warning("File CSV kosong.")
+            return
+
+        columns = df_upload.columns.tolist()
+        default_col = next(
+            (c for c in columns if str(c).strip().lower() in ("full_text", "text", "ulasan", "review")),
+            columns[0],
+        )
+
+        col_select, col_btn = st.columns([1.4, 1], vertical_alignment="bottom")
+        with col_select:
+            text_col = st.selectbox(
+                "Pilih kolom teks yang akan dianalisis",
+                options=columns,
+                index=columns.index(default_col),
+                key="batch_text_column",
+            )
+        with col_btn:
+            run_batch = st.button(
+                "Run batch analysis  →",
+                type="primary",
+                width="stretch",
+                key="run_batch_btn",
+            )
+
+        valid_mask = df_upload[text_col].fillna("").astype(str).str.strip().ne("")
+        valid_count = int(valid_mask.sum())
+        st.caption(
+            f"Terdeteksi **{len(df_upload):,}** baris ({valid_count:,} baris teks valid pada kolom `{text_col}`)."
+        )
+        if valid_count > 200:
+            st.warning(
+                "Jumlah baris cukup besar (>200). Proses inferensi IndoBERT di CPU mungkin memerlukan waktu beberapa menit."
+            )
+
+        if run_batch:
+            if valid_count == 0:
+                st.warning("Tidak ada teks valid untuk dianalisis pada kolom yang dipilih.")
+            else:
+                df_valid = df_upload.loc[valid_mask].copy().reset_index(drop=True)
+                texts = df_valid[text_col].astype(str).str.strip().tolist()
+                progress = st.progress(0.0, text="Memproses analisis sentimen batch...")
+                preds = predict_sentiment_batch(texts, batch_size=16, progress_bar=progress)
+                progress.empty()
+
+                pred_df = pd.DataFrame(preds)
+                result_df = pd.concat([df_valid, pred_df], axis=1)
+                st.session_state["batch_result_df"] = result_df
+                st.session_state["batch_text_col"] = text_col
+
+    result_df = st.session_state.get("batch_result_df")
+    if result_df is not None and not result_df.empty:
+        st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+        total = len(result_df)
+        counts = sentiment_counts(result_df)
+        percentages = {
+            s: (counts[s] / total * 100 if total else 0.0) for s in SENTIMENTS
+        }
+
+        m_cols = st.columns(4, gap="small")
+        with m_cols[0]:
+            render_metric_card("Total Analyzed", total, "Batch predictions", "#3B82C4")
+        with m_cols[1]:
+            render_metric_card(
+                "Positive",
+                counts["positif"],
+                f'{percentages["positif"]:.1f}% of batch',
+                COLORS["positif"],
+            )
+        with m_cols[2]:
+            render_metric_card(
+                "Negative",
+                counts["negatif"],
+                f'{percentages["negatif"]:.1f}% of batch',
+                COLORS["negatif"],
+            )
+        with m_cols[3]:
+            render_metric_card(
+                "Neutral",
+                counts["netral"],
+                f'{percentages["netral"]:.1f}% of batch',
+                COLORS["netral"],
+            )
+
+        st.markdown("<div style='height:12px'></div>", unsafe_allow_html=True)
+        with st.container(border=True):
+            h_col, dl_col = st.columns([1.8, 1], vertical_alignment="center")
+            with h_col:
+                st.markdown(
+                    """
+                    <div class="section-heading">Batch prediction results</div>
+                    <div class="section-caption">
+                      Preview of labeled reviews ready to export
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            with dl_col:
+                st.download_button(
+                    "Download results CSV",
+                    data=result_df.to_csv(index=False).encode("utf-8-sig"),
+                    file_name="mbg_batch_sentiment_results.csv",
+                    mime="text/csv",
+                    type="primary",
+                    width="stretch",
+                )
+
+            mixed_count = int((result_df["catatan"] != "-").sum()) if "catatan" in result_df.columns else 0
+            if mixed_count > 0:
+                st.caption(
+                    f"Catatan: **{mixed_count}** ulasan terdeteksi berpotensi mengandung sentimen campuran/kontras (lihat kolom `catatan`)."
+                )
+
+            st.dataframe(
+                result_df,
+                hide_index=True,
+                width="stretch",
+                height=min(420, 48 + len(result_df) * 35),
+                column_config={
+                    "confidence": st.column_config.NumberColumn("Confidence", format="percent"),
+                    "prob_negatif": st.column_config.NumberColumn("Prob. Negatif", format="percent"),
+                    "prob_netral": st.column_config.NumberColumn("Prob. Netral", format="percent"),
+                    "prob_positif": st.column_config.NumberColumn("Prob. Positif", format="percent"),
+                },
+            )
+
+
 def render_analysis_page() -> None:
     render_topline("Sentiment Analysis")
     st.markdown(
@@ -1185,6 +1619,20 @@ def render_analysis_page() -> None:
         """,
         unsafe_allow_html=True,
     )
+
+    analysis_mode = st.radio(
+        "Analysis mode",
+        ("Single Review", "Batch Upload (CSV)"),
+        horizontal=True,
+        label_visibility="collapsed",
+        key="analysis_mode",
+    )
+    st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+
+    if analysis_mode == "Batch Upload (CSV)":
+        render_batch_analysis()
+        render_footer()
+        return
 
     left_column, right_column = st.columns([1, 1], gap="small")
     with left_column:
