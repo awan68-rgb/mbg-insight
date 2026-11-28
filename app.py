@@ -1,8 +1,10 @@
 import base64
 from collections import Counter
+from collections.abc import Mapping
 from datetime import datetime
 from html import escape, unescape
 import io
+import os
 from pathlib import Path
 import re
 import unicodedata
@@ -10,6 +12,9 @@ import unicodedata
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
+
+from persistence import SupabaseRequestError, SupabaseStore
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -42,6 +47,44 @@ EXPECTED_ID2LABEL = {0: "negatif", 1: "netral", 2: "positif"}
 # Match the existing local inference settings in test_model.py.
 MAX_LENGTH = 128
 MAX_SESSION_HISTORY = 500
+
+
+def configured_supabase_store() -> SupabaseStore | None:
+    try:
+        settings = st.secrets.get("supabase", {})
+    except StreamlitSecretNotFoundError:
+        settings = {}
+    if not isinstance(settings, Mapping):
+        raise ValueError("The [supabase] settings must be a TOML table.")
+
+    url = os.environ.get("SUPABASE_URL") or settings.get("url")
+    anon_key = os.environ.get("SUPABASE_ANON_KEY") or settings.get("anon_key")
+    if not url and not anon_key:
+        return None
+    if not url or not anon_key:
+        raise ValueError("Both Supabase URL and anon key must be configured.")
+    return SupabaseStore(url, anon_key)
+
+
+def persist_analysis_records(records: list[dict]) -> None:
+    try:
+        store = configured_supabase_store()
+    except ValueError as error:
+        st.error(f"Analyses were not saved to the shared dashboard: {error}")
+        return
+
+    if store is None:
+        st.warning(
+            "Supabase is not configured. This analysis is available only in "
+            "your current session."
+        )
+        return
+
+    try:
+        store.save_analyses(records)
+    except SupabaseRequestError as error:
+        st.error(f"Could not save analyses to the shared dashboard: {error}")
+
 
 st.set_page_config(
     page_title="MBG Insight - Sentiment Analysis",
@@ -1390,7 +1433,7 @@ def render_dashboard(reviews: pd.DataFrame) -> None:
                 header.strip() + "".join(row.strip() for row in rows),
                 unsafe_allow_html=True,
             )
-    render_session_dashboard_history()
+    render_dashboard_analysis_history()
     render_footer()
 
 
@@ -1542,8 +1585,12 @@ def render_sentiment_result(result: dict) -> None:
     )
 
 
-def history_frame() -> pd.DataFrame:
-    history = st.session_state.get("analysis_history", [])
+def history_frame(records: list[dict] | None = None) -> pd.DataFrame:
+    history = (
+        st.session_state.get("analysis_history", [])
+        if records is None
+        else records
+    )
     columns = [
         "Timestamp",
         "Source",
@@ -1627,8 +1674,21 @@ def filter_analysis_history(
     return filtered
 
 
-def render_session_dashboard_history() -> None:
-    history = history_frame()
+def render_dashboard_analysis_history() -> None:
+    shared = False
+    database_configured = False
+    try:
+        store = configured_supabase_store()
+        if store is None:
+            history = history_frame()
+        else:
+            database_configured = True
+            history = history_frame(store.fetch_recent_analyses())
+            shared = True
+    except (ValueError, SupabaseRequestError) as error:
+        st.error(f"Could not load the shared analysis dashboard: {error}")
+        history = history_frame()
+
     with st.container(border=True):
         header_column, action_column = st.columns(
             [1.8, 1],
@@ -1636,10 +1696,13 @@ def render_session_dashboard_history() -> None:
         )
         with header_column:
             st.markdown(
-                """
-                <div class="section-heading">Your predictions this session</div>
+                f"""
+                <div class="section-heading">
+                  {"Public analysis history" if shared else "Your predictions this session"}
+                </div>
                 <div class="section-caption">
-                  IndoBERT predictions, separate from labeled dataset statistics.
+                  {"Recent analyses shared by all visitors, separate from labeled dataset statistics."
+                    if shared else "IndoBERT predictions, separate from labeled dataset statistics."}
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -1647,12 +1710,25 @@ def render_session_dashboard_history() -> None:
         with action_column:
             st.markdown(
                 '<div style="text-align:right"><span class="topline-chip">'
-                "SESSION ONLY</span></div>",
+                f'{"SHARED" if shared else "SESSION ONLY"}</span></div>',
                 unsafe_allow_html=True,
             )
 
         if history.empty:
-            st.info("Your predictions will appear here.")
+            if not database_configured:
+                st.warning(
+                    "Supabase is not configured. Add the project URL and anon key "
+                    "to save analyses across sessions."
+                )
+            st.info(
+                "No public analyses have been saved yet."
+                if shared
+                else (
+                    "Your predictions will appear here."
+                    if not database_configured
+                    else "No session predictions are available to show."
+                )
+            )
             st.button(
                 "Analyze a post  →",
                 key="session_history_analyze",
@@ -1664,7 +1740,12 @@ def render_session_dashboard_history() -> None:
         counts = history["Sentiment"].value_counts()
         metric_columns = st.columns(4, gap="small")
         metrics = (
-            ("Session analyses", len(history), "Predictions in this session", ACCENT_COLOR),
+            (
+                "Shared analyses" if shared else "Session analyses",
+                len(history),
+                "Recent public predictions" if shared else "Predictions in this session",
+                ACCENT_COLOR,
+            ),
             ("Positive", int(counts.get("Positive", 0)), "Model predictions", COLORS["positif"]),
             ("Negative", int(counts.get("Negative", 0)), "Model predictions", COLORS["negatif"]),
             ("Neutral", int(counts.get("Neutral", 0)), "Model predictions", COLORS["netral"]),
@@ -1717,7 +1798,11 @@ def render_session_dashboard_history() -> None:
             source=source,
             hidden_terms=hidden_terms,
         )
-        st.caption(f"Showing {len(filtered):,} of {len(history):,} session predictions.")
+        history_scope = "shared" if shared else "session"
+        st.caption(
+            f"Showing {len(filtered):,} of {len(history):,} recent {history_scope} "
+            "predictions."
+        )
         if filtered.empty:
             st.info("No predictions match these filters.")
         else:
@@ -1763,18 +1848,23 @@ def render_session_dashboard_history() -> None:
             st.download_button(
                 "Download filtered CSV",
                 data=filtered.to_csv(index=False).encode("utf-8-sig"),
-                file_name="mbg_session_analysis_history.csv",
+                file_name=(
+                    "mbg_public_analysis_history.csv"
+                    if shared
+                    else "mbg_session_analysis_history.csv"
+                ),
                 mime="text/csv",
                 disabled=filtered.empty,
                 width="stretch",
             )
-        with action_columns[1]:
-            st.button(
-                "Clear session history",
-                key="clear_dashboard_history",
-                on_click=clear_session_history,
-                width="stretch",
-            )
+        if not shared:
+            with action_columns[1]:
+                st.button(
+                    "Clear session history",
+                    key="clear_dashboard_history",
+                    on_click=clear_session_history,
+                    width="stretch",
+                )
 
 
 def read_uploaded_csv(uploaded_file) -> pd.DataFrame:
@@ -1941,6 +2031,7 @@ def render_batch_analysis() -> None:
                         }
                     )
                 omitted = append_analysis_history(history_records)
+                persist_analysis_records(history_records)
                 if omitted:
                     st.info(
                         f"Session history keeps the {MAX_SESSION_HISTORY} most recent "
@@ -2059,6 +2150,11 @@ def render_analysis_page() -> None:
         key="analysis_mode",
     )
     st.markdown("<div style='height:8px'></div>", unsafe_allow_html=True)
+    st.info(
+        "When Supabase is configured, analyzed text and predictions are saved and "
+        "shown to all dashboard visitors. Do not submit sensitive information. "
+        "Predictions may not capture the full context."
+    )
 
     if analysis_mode == "Batch Upload (CSV)":
         render_batch_analysis()
@@ -2157,6 +2253,7 @@ def render_analysis_page() -> None:
                 result["mixed_note"] = mixed_note
                 st.session_state["analysis_result"] = result
                 append_analysis_history([result])
+                persist_analysis_records([result])
 
     with right_column:
         result = st.session_state.get("analysis_result")
@@ -2197,15 +2294,6 @@ def render_analysis_page() -> None:
                     unsafe_allow_html=True,
                 )
 
-    st.markdown(
-        """
-        <div class="notice-strip">
-          IndoBERT analyzes text on this device. Predictions are model outputs and may not
-          capture the full context of a post.
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
     st.markdown(
         """
         <div class="section-heading" style="margin-top:24px">Session analysis history</div>
