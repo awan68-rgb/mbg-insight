@@ -18,7 +18,7 @@ from persistence import SupabaseRequestError, SupabaseStore
 
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_PATH = BASE_DIR / "Label_sentimen_transformer.csv"
+DATA_PATH = BASE_DIR / "data" / "Label_sentimen_transformer.csv"
 MODEL_PATH = BASE_DIR / "model_terbaik"
 BRAND_ICON_PATH = BASE_DIR / "assets" / "favicon-32.png"
 
