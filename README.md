@@ -41,6 +41,13 @@ Catatan: tiap pendekatan memakai versi pembersihan data yang sedikit berbeda (kl
 
 Aplikasi menjalankan IndoBERT di CPU dengan panjang token maksimum 128. Input teks 10 sampai 5.000 karakter.
 
+## Struktur proyek
+
+- `app.py`, `persistence.py`, dan `test_*.py`: aplikasi, penyimpanan riwayat, dan pengujian.
+- `notebooks/`: notebook analisis dan pelatihan.
+- `data/`: dataset.
+- `model_terbaik_indobert/` dan `model_rnn/`: model yang digunakan atau dihasilkan proyek.
+- `hasil_eksperimen/`, `hasil_transformer/`, dan `visualisasi_data/`: keluaran eksperimen dan grafik.
 
 ## Menjalankan secara lokal
 
