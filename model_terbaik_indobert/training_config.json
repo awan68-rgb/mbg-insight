@@ -1,0 +1,18 @@
+{
+  "model_name": "indobenchmark/indobert-base-p1",
+  "experiment_id": "EXP-01",
+  "experiment_name": "IndoBERT Baseline",
+  "learning_rate": 2e-05,
+  "batch_size": 16,
+  "max_sequence_length": 128,
+  "weight_decay": 0.01,
+  "final_epochs": 3,
+  "seed": 42,
+  "data_split": {
+    "train": 0.7,
+    "validation": 0.15,
+    "test": 0.15
+  },
+  "test_used_for_training": false,
+  "imbalance_method": "none"
+}

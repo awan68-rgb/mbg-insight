@@ -6,7 +6,7 @@ from transformers import AutoTokenizer, AutoModelForSequenceClassification
 # 1. MEMUAT MODEL DAN TOKENIZER
 # ==================================================
 
-model_path = "model_terbaik"
+model_path = "model_terbaik_indobert"
 
 tokenizer = AutoTokenizer.from_pretrained(model_path)
 model = AutoModelForSequenceClassification.from_pretrained(model_path)

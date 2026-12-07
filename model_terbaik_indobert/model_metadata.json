@@ -1,0 +1,22 @@
+{
+  "project": "MBG Insight",
+  "task": "sentiment_classification",
+  "base_model": "indobenchmark/indobert-base-p1",
+  "selected_experiment": "EXP-01",
+  "classes": [
+    "negatif",
+    "netral",
+    "positif"
+  ],
+  "dataset_rows": 5465,
+  "final_training_rows": 4645,
+  "test_rows": 820,
+  "test_macro_f1_before_final_fit": 0.8585517847137037,
+  "test_accuracy_before_final_fit": 0.875609756097561,
+  "final_test_metrics": {
+    "accuracy": 0.8780487804878049,
+    "macro_precision": 0.857403217768391,
+    "macro_recall": 0.8686040622389307,
+    "macro_f1": 0.8610454188844573
+  }
+}

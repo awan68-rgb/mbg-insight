@@ -18,8 +18,9 @@ from persistence import SupabaseRequestError, SupabaseStore
 
 
 BASE_DIR = Path(__file__).resolve().parent
-DATA_PATH = BASE_DIR / "data" / "Label_sentimen_transformer.csv"
-MODEL_PATH = BASE_DIR / "model_terbaik"
+OLD_DATA_PATH = BASE_DIR / "data" / "Label_sentimen_transformer.csv"
+NEW_LABELS_PATH = BASE_DIR / "data" / "mbg_sentimen_rapi.csv"
+MODEL_PATH = BASE_DIR / "model_terbaik_indobert"
 BRAND_ICON_PATH = BASE_DIR / "assets" / "favicon-32.png"
 
 SENTIMENTS = ("negatif", "netral", "positif")
@@ -803,49 +804,107 @@ def apply_styles() -> None:
 
 
 @st.cache_data(show_spinner=False)
-def load_labeled_reviews(csv_path: str) -> pd.DataFrame:
-    try:
-        reviews = pd.read_csv(
-            csv_path,
-            sep=";",
-            encoding="utf-8-sig",
-            low_memory=False,
-        )
-    except UnicodeDecodeError:
-        reviews = pd.read_csv(
-            csv_path,
-            sep=";",
-            encoding="cp1252",
-            low_memory=False,
-        )
+def load_labeled_reviews(
+    old_csv_path: str,
+    new_csv_path: str,
+) -> pd.DataFrame:
+    def read_source(csv_path: str, separator: str) -> pd.DataFrame:
+        last_error = None
+        for encoding in ("utf-8-sig", "cp1252"):
+            try:
+                source = pd.read_csv(
+                    csv_path,
+                    sep=separator,
+                    encoding=encoding,
+                    low_memory=False,
+                )
+                source.columns = source.columns.astype(str).str.strip()
+                return source
+            except UnicodeDecodeError as exc:
+                last_error = exc
+        raise UnicodeError(f"Could not decode dataset: {csv_path}") from last_error
 
-    reviews.columns = reviews.columns.astype(str).str.strip()
+    old_reviews = read_source(old_csv_path, ";")
+    new_reviews = read_source(new_csv_path, ",")
     required_columns = {"full_text", "sentimen"}
-    missing_columns = required_columns.difference(reviews.columns)
-    if missing_columns:
+    for source_name, source in (
+        ("old", old_reviews),
+        ("new", new_reviews),
+    ):
+        missing_columns = required_columns.difference(source.columns)
+        if missing_columns:
+            raise ValueError(
+                f"The {source_name} dataset is missing required columns: "
+                f"{', '.join(sorted(missing_columns))}. "
+                f"Available columns: {', '.join(source.columns)}"
+            )
+
+    if "created_at" not in old_reviews.columns:
+        raise ValueError("The old dataset is missing the required created_at column.")
+    if "tanggal" not in new_reviews.columns:
+        raise ValueError("The new labels dataset is missing the required tanggal column.")
+
+    old_reviews = old_reviews[["full_text", "sentimen", "created_at"]].copy()
+    new_reviews = new_reviews[["full_text", "sentimen", "tanggal"]].rename(
+        columns={"tanggal": "created_at"}
+    )
+    for source in (old_reviews, new_reviews):
+        source["full_text"] = source["full_text"].fillna("").astype(str).str.strip()
+        source["sentimen"] = (
+            source["sentimen"].fillna("").astype(str).str.strip().str.lower()
+        )
+        invalid_labels = sorted(set(source["sentimen"]) - set(SENTIMENTS))
+        if invalid_labels:
+            raise ValueError(f"Dataset contains invalid sentiment labels: {invalid_labels}")
+
+    def normalize_for_matching(text: str) -> str:
+        text = unicodedata.normalize("NFKC", text)
+        return re.sub(r"\s+", " ", text).strip().lower()
+
+    def clean_for_deduplication(text: str) -> str:
+        text = unicodedata.normalize("NFKC", text)
+        text = re.sub(r"https?://\S+|www\.\S+", " <URL> ", text)
+        text = re.sub(r"@[A-Za-z0-9_]+", " <MENTION> ", text)
+        text = re.sub(r"#([A-Za-z0-9_]+)", r"\1", text)
+        text = re.sub(r"<MENTION>|<URL>", lambda match: match.group(0), text)
+        text = re.sub(r"[\t\r\n]+", " ", text)
+        return re.sub(r" {2,}", " ", text).strip()
+
+    old_reviews["_match_text"] = old_reviews["full_text"].map(normalize_for_matching)
+    new_reviews["_match_text"] = new_reviews["full_text"].map(normalize_for_matching)
+    new_label_counts = new_reviews.groupby("_match_text")["sentimen"].nunique()
+    conflicting_new_labels = new_label_counts[new_label_counts > 1]
+    if not conflicting_new_labels.empty:
         raise ValueError(
-            "Required dataset columns are missing: "
-            f"{', '.join(sorted(missing_columns))}. "
-            f"Available columns: {', '.join(reviews.columns)}"
+            "The new labels dataset assigns conflicting sentiments to duplicate text."
         )
 
-    reviews["full_text"] = reviews["full_text"].fillna("").astype(str).str.strip()
-    reviews["sentimen"] = (
-        reviews["sentimen"].fillna("").astype(str).str.strip().str.lower()
+    preferred_new_labels = (
+        new_reviews.drop_duplicates("_match_text")
+        .set_index("_match_text")["sentimen"]
     )
-    valid_rows = reviews["full_text"].ne("") & reviews["sentimen"].isin(SENTIMENTS)
-    reviews = reviews.loc[valid_rows].copy()
+    old_conflicts = (
+        old_reviews["_match_text"].isin(preferred_new_labels.index)
+        & old_reviews["sentimen"].ne(old_reviews["_match_text"].map(preferred_new_labels))
+    )
+    reviews = pd.concat(
+        [old_reviews.loc[~old_conflicts], new_reviews],
+        ignore_index=True,
+    ).drop_duplicates("_match_text", keep="first")
 
-    if "created_at" in reviews.columns:
-        reviews["_created_at"] = pd.to_datetime(
-            reviews["created_at"],
-            errors="coerce",
-            utc=True,
-        ).dt.tz_convert(None)
-    else:
-        reviews["_created_at"] = pd.NaT
+    reviews["_clean_text"] = reviews["full_text"].map(clean_for_deduplication)
+    reviews = reviews.loc[reviews["_clean_text"].ne("")]
+    reviews = reviews.drop_duplicates("_clean_text", keep="first").copy()
+    reviews["_created_at"] = pd.to_datetime(
+        reviews["created_at"],
+        errors="coerce",
+        utc=True,
+        format="mixed",
+    ).dt.tz_convert(None)
 
-    return reviews.reset_index(drop=True)
+    return reviews.drop(
+        columns=["created_at", "_match_text", "_clean_text"]
+    ).reset_index(drop=True)
 
 
 @st.cache_resource(show_spinner="Loading the local IndoBERT model...")
@@ -2411,7 +2470,10 @@ def main() -> None:
         )
 
     if page == "Dashboard":
-        reviews = load_labeled_reviews(str(DATA_PATH))
+        reviews = load_labeled_reviews(
+            str(OLD_DATA_PATH),
+            str(NEW_LABELS_PATH),
+        )
         render_dashboard(reviews)
     else:
         render_analysis_page()
