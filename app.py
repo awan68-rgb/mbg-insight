@@ -797,6 +797,124 @@ def apply_styles() -> None:
             .recent-row > span:last-child { grid-column: 1 / -1; }
             .app-footer { flex-direction: column; gap: 4px; }
         }
+
+        /* Mobile navigation: sticky top bar instead of the sidebar drawer. */
+        .st-key-mobile_nav,
+        [data-testid="stLayoutWrapper"]:has(> .st-key-mobile_nav) {
+            display: none;
+        }
+        @media (max-width: 768px) {
+            [data-testid="stSidebar"],
+            [data-testid="stSidebarCollapsedControl"],
+            [data-testid="collapsedControl"],
+            [data-testid="stExpandSidebarButton"] {
+                display: none !important;
+            }
+            .st-key-mobile_nav,
+            [data-testid="stLayoutWrapper"]:has(> .st-key-mobile_nav) {
+                display: block;
+                position: sticky;
+                top: 0;
+                z-index: 1000;
+            }
+            [data-testid="stLayoutWrapper"]:has(> .st-key-mobile_nav),
+            [data-testid="stVerticalBlock"] > .st-key-mobile_nav {
+                width: calc(100% + 36px);
+                max-width: none;
+                margin-top: -1rem;
+                margin-right: -18px;
+                margin-left: -18px;
+            }
+            .st-key-mobile_nav {
+                box-sizing: border-box;
+                padding: 8px 18px;
+                background: var(--deep-navy);
+                border-bottom: 1px solid rgba(255,255,255,.10);
+                box-shadow: 0 2px 10px rgba(15, 42, 71, .18);
+            }
+            [data-testid="stLayoutWrapper"] > .st-key-mobile_nav {
+                width: 100%;
+                margin: 0;
+            }
+            .st-key-mobile_nav [data-testid="stHorizontalBlock"] {
+                flex-direction: row !important;
+                flex-wrap: nowrap !important;
+                align-items: center;
+                gap: 6px;
+            }
+            .st-key-mobile_nav [data-testid="stColumn"] {
+                width: auto !important;
+                min-width: 0 !important;
+                flex: 1 1 0 !important;
+            }
+            .st-key-mobile_nav [data-testid="stColumn"]:first-child {
+                flex: 1.1 1 0 !important;
+            }
+            .st-key-mobile_nav [data-testid="stColumn"]:nth-child(2) {
+                flex: 1.05 1 0 !important;
+            }
+            .mnav-brand {
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                white-space: nowrap;
+            }
+            .mnav-brand .brand-mark {
+                flex: 0 0 auto;
+                width: 28px;
+                height: 28px;
+            }
+            .mnav-brand .brand-mark img { width: 28px; height: 28px; }
+            .mnav-brand .brand-name {
+                font-size: 13px;
+                letter-spacing: .02em;
+            }
+            .st-key-mobile_nav [data-testid="stMarkdownContainer"] p {
+                margin: 0;
+            }
+            .st-key-mobile_nav [data-testid="stButton"] > button {
+                min-height: 38px;
+                padding: .35rem .25rem;
+                justify-content: center;
+                border: 1px solid transparent;
+                border-bottom: 2px solid transparent;
+                border-radius: 8px;
+                color: var(--sidebar-text-secondary);
+                background: transparent;
+                font-size: 12px;
+                font-weight: 600;
+                box-shadow: none;
+            }
+            .st-key-mobile_nav [data-testid="stButton"] > button > div {
+                justify-content: center !important;
+                gap: 4px;
+            }
+            .st-key-mobile_nav [data-testid="stButton"] > button[kind="primary"] {
+                border-bottom-color: var(--accent);
+                color: #FFFFFF;
+                background: #173A5D;
+            }
+            .st-key-mobile_nav [data-testid="stButton"] > button[kind="secondary"]:hover {
+                color: #FFFFFF;
+                background: #173A5D;
+            }
+        }
+        @media (max-width: 600px) {
+            [data-testid="stLayoutWrapper"]:has(> .st-key-mobile_nav),
+            [data-testid="stVerticalBlock"] > .st-key-mobile_nav {
+                width: calc(100% + 24px);
+                margin-right: -12px;
+                margin-left: -12px;
+            }
+            .st-key-mobile_nav {
+                padding-right: 12px;
+                padding-left: 12px;
+            }
+            [data-testid="stLayoutWrapper"] > .st-key-mobile_nav {
+                width: 100%;
+                margin: 0;
+            }
+        }
         </style>
         """,
         unsafe_allow_html=True,
@@ -2468,6 +2586,48 @@ def main() -> None:
             """,
             unsafe_allow_html=True,
         )
+
+    # Sticky top bar for small screens; hidden by CSS on wide screens, where the
+    # sidebar is used instead.
+    with st.container(key="mobile_nav"):
+        brand_column, dashboard_column, analysis_column = st.columns(
+            [1.1, 1.05, 1],
+            gap="small",
+            vertical_alignment="center",
+        )
+        with brand_column:
+            st.markdown(
+                f"""
+                <div class="mnav-brand">
+                  <div class="brand-mark">
+                    <img src="data:image/png;base64,{brand_icon}" alt=""
+                         width="28" height="28">
+                  </div>
+                  <div class="brand-name">MBG Insight</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+        with dashboard_column:
+            st.button(
+                "Dashboard",
+                key="mnav_dashboard",
+                icon=":material/dashboard:",
+                type="primary" if page == "Dashboard" else "secondary",
+                on_click=set_active_page,
+                args=("Dashboard",),
+                width="stretch",
+            )
+        with analysis_column:
+            st.button(
+                "Analysis",
+                key="mnav_analysis",
+                icon=":material/rate_review:",
+                type="primary" if page == "Sentiment Analysis" else "secondary",
+                on_click=set_active_page,
+                args=("Sentiment Analysis",),
+                width="stretch",
+            )
 
     if page == "Dashboard":
         reviews = load_labeled_reviews(
