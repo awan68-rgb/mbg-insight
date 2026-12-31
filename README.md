@@ -2,12 +2,12 @@
 
 Platform analisis sentimen opini publik terhadap Program Makan Bergizi Gratis (MBG) di media sosial X. Proyek ini membandingkan Machine Learning klasik, RNN family, dan Transformer, lalu menyajikan model terbaik lewat aplikasi web Streamlit.
 
-**Demo:** https://mbg-insight-nkt9eyyog5ubpjahxfhlwd.streamlit.app/
+**Demo:** https://mbg-insight-sentiment-analyst.streamlit.app/
 
 ## Ringkasan
 
 - **Masalah:** mengklasifikasikan tweet tentang MBG ke tiga sentimen: negatif, netral, positif.
-- **Data:** 840 tweet mentah dari X (7 Oktober sampai 18 November 2026). Data berlabel untuk Transformer dan aplikasi berjumlah 836 tweet: negatif 217, netral 442, positif 177.
+- **Data:** 5465 tweet mentah dari X (1 Juli sampai 1 Desember 2026). Data berlabel untuk Transformer dan aplikasi berjumlah 836 tweet: negatif 2329, netral 2280, positif 856.
 - **Pembagian data:** stratified 70% Train, 15% Validation, 15% Test, seed 42.
 - **Metrik utama:** Macro F1, karena kelas tidak seimbang (netral sekitar 53%).
 - **Model terbaik:** IndoBERT tuned (learning rate 3e-5, max length 160, 4 epoch, batch 8).
