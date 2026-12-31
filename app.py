@@ -836,27 +836,34 @@ def apply_styles() -> None:
                 width: 100%;
                 margin: 0;
             }
+            .st-key-mobile_nav {
+                display: flex;
+                flex-direction: column;
+                gap: 6px;
+            }
+            .st-key-mobile_nav > [data-testid="stElementContainer"],
+            .st-key-mobile_nav > [data-testid="stElementContainer"] [data-testid="stMarkdown"],
+            .st-key-mobile_nav [data-testid="stMarkdownContainer"] {
+                height: auto !important;
+                min-height: 28px;
+                flex: 0 0 auto;
+            }
             .st-key-mobile_nav [data-testid="stHorizontalBlock"] {
                 flex-direction: row !important;
                 flex-wrap: nowrap !important;
                 align-items: center;
-                gap: 6px;
+                gap: 8px;
             }
             .st-key-mobile_nav [data-testid="stColumn"] {
                 width: auto !important;
                 min-width: 0 !important;
                 flex: 1 1 0 !important;
             }
-            .st-key-mobile_nav [data-testid="stColumn"]:first-child {
-                flex: 1.1 1 0 !important;
-            }
-            .st-key-mobile_nav [data-testid="stColumn"]:nth-child(2) {
-                flex: 1.05 1 0 !important;
-            }
             .mnav-brand {
                 display: flex;
                 align-items: center;
-                gap: 8px;
+                justify-content: center;
+                gap: 9px;
                 white-space: nowrap;
             }
             .mnav-brand .brand-mark {
@@ -866,7 +873,7 @@ def apply_styles() -> None:
             }
             .mnav-brand .brand-mark img { width: 28px; height: 28px; }
             .mnav-brand .brand-name {
-                font-size: 13px;
+                font-size: 15px;
                 letter-spacing: .02em;
             }
             .st-key-mobile_nav [data-testid="stMarkdownContainer"] p {
@@ -874,7 +881,7 @@ def apply_styles() -> None:
             }
             .st-key-mobile_nav [data-testid="stButton"] > button {
                 min-height: 38px;
-                padding: .35rem .25rem;
+                padding: .35rem .4rem;
                 justify-content: center;
                 border: 1px solid transparent;
                 border-bottom: 2px solid transparent;
@@ -913,6 +920,204 @@ def apply_styles() -> None:
             [data-testid="stLayoutWrapper"] > .st-key-mobile_nav {
                 width: 100%;
                 margin: 0;
+            }
+        }
+
+        /* ---------- Motion: scroll reveal, shimmer, press feedback ---------- */
+        @keyframes mbg-reveal {
+            from { opacity: 0; transform: translateY(22px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes mbg-shimmer {
+            0%   { transform: translateX(-120%) skewX(-18deg); }
+            60%, 100% { transform: translateX(260%) skewX(-18deg); }
+        }
+        @keyframes mbg-grow {
+            from { transform: scaleX(0); }
+            to   { transform: scaleX(1); }
+        }
+        @keyframes mbg-pop {
+            0%   { opacity: 0; transform: translateY(14px) scale(.97); }
+            100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes mbg-spin { from { rotate: 0deg; } to { rotate: 360deg; } }
+
+        /* Top-level blocks of the page fade/slide in. Newer browsers tie it to
+           scrolling; others get a short staggered entrance on load. */
+        [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"]
+            > [data-testid="stElementContainer"],
+        [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"]
+            > [data-testid="stLayoutWrapper"]:not(:has(> .st-key-mobile_nav)) {
+            animation: mbg-reveal .6s cubic-bezier(.22,.8,.3,1) both;
+        }
+        @supports (animation-timeline: view()) {
+            [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"]
+                > [data-testid="stElementContainer"],
+            [data-testid="stMainBlockContainer"] > [data-testid="stVerticalBlock"]
+                > [data-testid="stLayoutWrapper"]:not(:has(> .st-key-mobile_nav)) {
+                animation: mbg-reveal linear both;
+                animation-timeline: view();
+                animation-range: entry 0% entry 40%;
+            }
+        }
+
+        .result-card { animation: mbg-pop .55s cubic-bezier(.22,.8,.3,1) both; }
+        .probability-fill {
+            transform-origin: left center;
+            animation: mbg-grow .9s cubic-bezier(.22,.8,.3,1) .15s both;
+        }
+
+        /* Shimmer sweep on primary action buttons (not the navigation). */
+        [data-testid="stMain"] [data-testid="stButton"] > button[kind="primary"],
+        [data-testid="stMain"] [data-testid="stFormSubmitButton"] > button[kind="primary"] {
+            position: relative;
+            overflow: hidden;
+            transition: transform .15s ease, box-shadow .2s ease, filter .2s ease;
+        }
+        [data-testid="stMain"] [data-testid="stButton"] > button[kind="primary"]::after,
+        [data-testid="stMain"] [data-testid="stFormSubmitButton"] > button[kind="primary"]::after {
+            content: "";
+            position: absolute;
+            top: 0; bottom: 0; left: 0;
+            width: 38%;
+            pointer-events: none;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,.38), transparent);
+            transform: translateX(-120%) skewX(-18deg);
+            animation: mbg-shimmer 3.4s ease-in-out 1s infinite;
+        }
+        [data-testid="stMain"] [data-testid="stButton"] > button:active,
+        [data-testid="stMain"] [data-testid="stFormSubmitButton"] > button:active {
+            transform: scale(.97);
+        }
+        .st-key-mobile_nav [data-testid="stButton"] > button::after { display: none !important; animation: none !important; }
+        .st-key-mobile_nav [data-testid="stButton"] > button { transition: background .2s ease, transform .15s ease, color .2s ease; }
+        .st-key-mobile_nav [data-testid="stButton"] > button:active { transform: scale(.96); }
+        @media (hover: hover) {
+            .result-card, .metric-card, .chart-card, .panel {
+                transition: transform .2s ease, box-shadow .2s ease;
+            }
+            .metric-card:hover, .chart-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(15,42,71,.10); }
+        }
+
+        /* Pull-to-refresh: hidden trigger button and the pull indicator. */
+        .st-key-pull_refresh,
+        [data-testid="stElementContainer"]:has(> .st-key-pull_refresh),
+        [data-testid="stLayoutWrapper"]:has(> .st-key-pull_refresh) {
+            position: absolute !important;
+            left: -9999px !important;
+            width: 1px !important;
+            height: 1px !important;
+            overflow: hidden !important;
+            opacity: 0 !important;
+        }
+        [data-testid="stMain"] { overscroll-behavior-y: contain; }
+        #mbg-ptr {
+            position: fixed; left: 50%; top: 0; z-index: 2000;
+            width: 38px; height: 38px; margin-left: -19px;
+            display: flex; align-items: center; justify-content: center;
+            border-radius: 50%; background: #FFFFFF; color: #0F2A47;
+            box-shadow: 0 4px 14px rgba(15,42,71,.28);
+            transform: translateY(-60px); opacity: 0;
+            pointer-events: none; font: 700 22px/1 sans-serif;
+        }
+        #mbg-ptr.loading { animation: mbg-spin .8s linear infinite; }
+
+        /* ---------- Visual polish: consistent accent, softer cards, tidier controls ---------- */
+        :root {
+            --radius-sm: 10px;
+            --radius-md: 14px;
+            --shadow-card: 0 1px 2px rgba(15,42,71,.04), 0 6px 18px rgba(15,42,71,.06);
+            --shadow-hover: 0 2px 4px rgba(15,42,71,.06), 0 12px 28px rgba(15,42,71,.10);
+        }
+        /* Segmented control: brand blue instead of Streamlit's default red. */
+        div[data-testid="stButtonGroup"] [role="radiogroup"] {
+            gap: 4px;
+            padding: 4px;
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            background: #EEF2F7;
+            width: fit-content;
+            max-width: 100%;
+        }
+        div[data-testid="stButtonGroup"] button[role="radio"] {
+            min-height: 38px;
+            padding: 0 18px;
+            border: 0 !important;
+            border-radius: 9px;
+            color: var(--text-secondary);
+            background: transparent;
+            font-size: 13px;
+            font-weight: 600;
+            box-shadow: none;
+            transition: background .2s ease, color .2s ease, box-shadow .2s ease;
+        }
+        div[data-testid="stButtonGroup"] button[role="radio"]:hover { color: var(--primary-navy); }
+        div[data-testid="stButtonGroup"] button[role="radio"][aria-checked="true"] {
+            color: #FFFFFF;
+            background: var(--accent);
+            box-shadow: 0 2px 8px rgba(47,128,237,.35);
+        }
+        div[data-testid="stButtonGroup"] button[role="radio"][aria-checked="true"] * { color: #FFFFFF !important; }
+
+        /* Cards: rounder, softer shadow. */
+        .metric-card, .panel, .result-card,
+        div[data-testid="stVerticalBlockBorderWrapper"] {
+            border-radius: var(--radius-md);
+            box-shadow: var(--shadow-card);
+        }
+        @media (hover: hover) {
+            .metric-card:hover, .panel:hover { box-shadow: var(--shadow-hover); }
+        }
+
+        /* Buttons and inputs share one radius, height and focus ring. */
+        .stButton > button,
+        div[data-testid="stSelectbox"] div[data-baseweb="select"] > div,
+        div[data-testid="stTextArea"] textarea {
+            border-radius: var(--radius-sm);
+        }
+        .stButton > button { min-height: 42px; letter-spacing: .01em; }
+        .stButton > button[kind="primary"] { box-shadow: 0 4px 12px rgba(47,128,237,.28); }
+        .stButton > button[kind="primary"]:hover { box-shadow: 0 6px 16px rgba(47,128,237,.38); }
+        .stButton > button[kind="secondary"]:hover {
+            background: var(--accent-soft);
+            border-color: var(--accent);
+        }
+        div[data-testid="stTextArea"] textarea:focus,
+        div[data-testid="stSelectbox"] div[data-baseweb="select"]:focus-within > div {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px rgba(47,128,237,.18);
+        }
+
+        /* Notices: calmer tone. */
+        div[data-testid="stAlert"] {
+            border: 1px solid transparent;
+            border-radius: var(--radius-sm);
+        }
+
+        /* Sidebar: clearer active item and a visible collapse control. */
+        [data-testid="stSidebar"] [data-testid="stButton"] > button[kind="primary"] {
+            background: linear-gradient(90deg, rgba(47,128,237,.28), rgba(47,128,237,.10));
+            border-left-color: var(--accent);
+        }
+        [data-testid="stSidebar"] [data-testid="stSidebarCollapseButton"] button,
+        [data-testid="stSidebar"] [data-testid="stSidebarHeader"] button {
+            color: #FFFFFF !important;
+            opacity: .85;
+        }
+
+        [data-testid="stSidebar"] .stButton > button,
+        .st-key-mobile_nav .stButton > button { box-shadow: none !important; }
+
+        /* Table header and tidy scrollbars. */
+        [data-testid="stMain"] ::-webkit-scrollbar { width: 8px; height: 8px; }
+        [data-testid="stMain"] ::-webkit-scrollbar-thumb { background: #CBD5E1; border-radius: 8px; }
+        .topline { box-shadow: 0 1px 0 rgba(15,42,71,.04), 0 4px 14px rgba(15,42,71,.04); }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation: none !important;
+                transition: none !important;
+                animation-timeline: auto !important;
             }
         }
         </style>
@@ -2523,6 +2728,93 @@ def render_analysis_page() -> None:
     render_footer()
 
 
+def clear_data_caches() -> None:
+    """Pull-to-refresh callback: drop cached data but keep the model and session."""
+    st.cache_data.clear()
+
+
+_PTR_JS = """
+(function () {
+  var host;
+  try { host = window.parent && window.parent.document ? window.parent : window; }
+  catch (e) { host = window; }
+  var doc = host.document;
+  if (host.__mbgPtr) { return; }
+  host.__mbgPtr = true;
+  var touch = ("ontouchstart" in host) || host.navigator.maxTouchPoints > 0;
+  if (!touch) { return; }
+
+  var ind = doc.createElement("div");
+  ind.id = "mbg-ptr";
+  ind.textContent = "\u21BB";
+  doc.body.appendChild(ind);
+
+  var THRESHOLD = 80, startY = 0, dist = 0, pulling = false, busy = false;
+
+  function scroller() { return doc.querySelector('[data-testid="stMain"]'); }
+  function navHeight() {
+    var n = doc.querySelector(".st-key-mobile_nav");
+    return n ? n.getBoundingClientRect().height : 0;
+  }
+  function place(d, spin) {
+    var y = Math.min(d, 130) * 0.7 - 50 + navHeight();
+    ind.style.transition = "none";
+    ind.style.opacity = Math.min(d / 50, 1);
+    ind.style.transform = "translateY(" + y + "px) rotate(" + (d * 3) + "deg)";
+    if (spin) { ind.classList.add("loading"); } else { ind.classList.remove("loading"); }
+  }
+  function hide() {
+    ind.style.transition = "transform .25s ease, opacity .25s ease";
+    ind.style.opacity = 0;
+    ind.style.transform = "translateY(-60px)";
+    ind.classList.remove("loading");
+  }
+
+  doc.addEventListener("touchstart", function (e) {
+    var sc = scroller();
+    if (busy || !sc || sc.scrollTop > 0 || host.innerWidth > 768) { pulling = false; return; }
+    if (e.target.closest && e.target.closest('[data-testid="stSidebar"], textarea, input, iframe, .js-plotly-plot')) { pulling = false; return; }
+    startY = e.touches[0].clientY; dist = 0; pulling = true;
+  }, { passive: true });
+
+  doc.addEventListener("touchmove", function (e) {
+    if (!pulling) { return; }
+    var sc = scroller();
+    var dy = e.touches[0].clientY - startY;
+    if (!(dy > 0) || (sc && sc.scrollTop > 0)) { dist = 0; hide(); return; }
+    dist = dy; place(dist, false);
+  }, { passive: true });
+
+  doc.addEventListener("touchend", function () {
+    if (!pulling) { return; }
+    pulling = false;
+    if (dist >= THRESHOLD) {
+      var btn = doc.querySelector(".st-key-pull_refresh button");
+      if (btn) {
+        busy = true; place(THRESHOLD, true); ind.style.transition = "transform .2s ease";
+        btn.click();
+        host.setTimeout(function () { busy = false; hide(); }, 1400);
+        return;
+      }
+    }
+    hide();
+  }, { passive: true });
+})();
+"""
+
+
+def render_mobile_enhancements() -> None:
+    """Hidden refresh trigger and the pull-to-refresh script (touch screens only)."""
+    st.button("refresh", key="pull_refresh", on_click=clear_data_caches)
+    try:
+        st.html(f"<script>{_PTR_JS}</script>", unsafe_allow_javascript=True)
+    except TypeError:
+        import streamlit.components.v1 as components
+
+        components.html(f"<script>{_PTR_JS}</script>", height=0)
+
+
+
 def main() -> None:
     apply_styles()
     st.session_state.setdefault("analysis_history", [])
@@ -2590,24 +2882,19 @@ def main() -> None:
     # Sticky top bar for small screens; hidden by CSS on wide screens, where the
     # sidebar is used instead.
     with st.container(key="mobile_nav"):
-        brand_column, dashboard_column, analysis_column = st.columns(
-            [1.1, 1.05, 1],
-            gap="small",
-            vertical_alignment="center",
+        st.markdown(
+            f"""
+            <div class="mnav-brand">
+              <div class="brand-mark">
+                <img src="data:image/png;base64,{brand_icon}" alt=""
+                     width="28" height="28">
+              </div>
+              <div class="brand-name">MBG Insight</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
-        with brand_column:
-            st.markdown(
-                f"""
-                <div class="mnav-brand">
-                  <div class="brand-mark">
-                    <img src="data:image/png;base64,{brand_icon}" alt=""
-                         width="28" height="28">
-                  </div>
-                  <div class="brand-name">MBG Insight</div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
+        dashboard_column, analysis_column = st.columns(2, gap="small")
         with dashboard_column:
             st.button(
                 "Dashboard",
@@ -2620,7 +2907,7 @@ def main() -> None:
             )
         with analysis_column:
             st.button(
-                "Analysis",
+                "Sentiment Analysis",
                 key="mnav_analysis",
                 icon=":material/rate_review:",
                 type="primary" if page == "Sentiment Analysis" else "secondary",
@@ -2628,6 +2915,8 @@ def main() -> None:
                 args=("Sentiment Analysis",),
                 width="stretch",
             )
+
+    render_mobile_enhancements()
 
     if page == "Dashboard":
         reviews = load_labeled_reviews(
